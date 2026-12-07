@@ -773,10 +773,18 @@ def sitemap_xml():
             + entries + "</urlset>\n")
 
 
-def render_static_seo_html(rel, raw_bytes):
+def is_social_preview_bot(user_agent):
+    ua = (user_agent or "").lower()
+    return any(bot.lower() in ua for bot in SOCIAL_PREVIEW_BOTS)
+
+
+def render_static_seo_html(rel, raw_bytes, social_bot=False):
     """Apply live canonical origin, robots policy and optional Twitter creator to static HTML entry points."""
     body = raw_bytes.replace(CANONICAL_ORIGIN.encode("utf-8"), _seo_origin().encode("utf-8"))
-    if rel == "employers.html":
+    if social_bot:
+        body = body.replace(b'<meta name="robots" content="noindex, nofollow">',
+                            f'<meta name="robots" content="{INDEX}">'.encode("utf-8"))
+    elif rel == "employers.html":
         body = body.replace(b'<meta name="robots" content="noindex, nofollow">',
                             f'<meta name="robots" content="{indexable()}">'.encode("utf-8"))
     creator = getattr(config, "TWITTER_CREATOR", "")

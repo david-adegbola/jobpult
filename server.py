@@ -2655,25 +2655,32 @@ def api_decide_submission(h, m):
 PUBLIC_CACHE = "public, max-age=300"
 
 
-def _public_html(status, html_text, robots):
-    return (status, html_text.encode("utf-8"), "text/html; charset=utf-8",
-            {"X-Robots-Tag": robots, "Cache-Control": PUBLIC_CACHE if status == 200 else "no-store"})
+def _public_html(h, status, html_text, robots):
+    headers = {"X-Robots-Tag": robots, "Cache-Control": PUBLIC_CACHE if status == 200 else "no-store",
+               "Vary": "User-Agent"}
+    if status == 200 and public.is_social_preview_bot(h.headers.get("User-Agent", "")):
+        headers["X-Robots-Tag"] = public.INDEX
+        html_text = html_text.replace('<meta name="robots" content="noindex, nofollow">',
+                                      f'<meta name="robots" content="{public.INDEX}">')
+        html_text = html_text.replace('<meta name="robots" content="noindex, follow">',
+                                      f'<meta name="robots" content="{public.INDEX}">')
+    return (status, html_text.encode("utf-8"), "text/html; charset=utf-8", headers)
 
 
 @route("GET", r"/jobs(?:/[a-z0-9/-]*)?")
 def page_public_jobs(h, m):
     parsed = urlparse(h.path)
-    return _public_html(*public.landing(parsed.path.rstrip("/") or "/jobs", parsed.query))
+    return _public_html(h, *public.landing(parsed.path.rstrip("/") or "/jobs", parsed.query))
 
 
 @route("GET", r"/job/(\d+)(?:-[a-z0-9-]*)?")
 def page_public_job(h, m):
-    return _public_html(*public.job_page(int(m.group(1))))
+    return _public_html(h, *public.job_page(int(m.group(1))))
 
 
 @route("GET", "/privacy")
 def page_privacy(h, m):
-    return _public_html(*public.privacy_page())
+    return _public_html(h, *public.privacy_page())
 
 
 @route("GET", "/sitemap.xml")
@@ -2775,14 +2782,25 @@ class Handler(BaseHTTPRequestHandler):
                  ".txt": "text/plain; charset=utf-8", ".woff2": "font/woff2", ".png": "image/png",
                  ".ico": "image/x-icon", ".webmanifest": "application/manifest+json"}
         # The employer form is public and should be found; the app itself (index.html) is not indexed
-        extra = {"X-Robots-Tag": public.indexable()} if rel == "employers.html" else {}
+        social_bot = rel in ("index.html", "employers.html") and public.is_social_preview_bot(self.headers.get("User-Agent", ""))
+        extra = {}
+        if rel == "employers.html":
+            extra["X-Robots-Tag"] = public.INDEX if social_bot else public.indexable()
+        elif rel == "index.html" and social_bot:
+            extra["X-Robots-Tag"] = public.INDEX
         stat = file.stat()
         etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
         if rel in ("index.html", "employers.html"):
-            state = etag + public._seo_origin() + config.TWITTER_CREATOR + (public.indexable() if rel == "employers.html" else "")
+            extra["Vary"] = "User-Agent"
+            state = (etag + public._seo_origin() + config.TWITTER_CREATOR + ("social" if social_bot else "")
+                     + (public.indexable() if rel == "employers.html" else ""))
             etag = f'"{hashlib.sha256(state.encode("utf-8")).hexdigest()}"'
         if file.suffix == ".woff2":          # fonts never change under the same name
             extra["Cache-Control"] = "public, max-age=31536000, immutable"
+        elif file.suffix in (".png", ".ico", ".svg"):
+            extra["Cache-Control"] = "public, max-age=3600"
+        elif social_bot:
+            extra["Cache-Control"] = PUBLIC_CACHE
         else:                                # keep a copy, but ask each time whether it changed (304 if not)
             extra["Cache-Control"] = "no-cache"
         extra["ETag"] = etag
@@ -2794,7 +2812,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         body = file.read_bytes()
         if rel in ("index.html", "employers.html"):
-            body = public.render_static_seo_html(rel, body)
+            body = public.render_static_seo_html(rel, body, social_bot=social_bot)
         self.send(200, body, types.get(file.suffix, "application/octet-stream"), extra)
 
     def do_GET(self):

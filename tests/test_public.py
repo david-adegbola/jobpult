@@ -314,6 +314,12 @@ class PublicPageTests(unittest.TestCase):
         self.assertEqual(headers["X-Robots-Tag"], "noindex, nofollow")
         self.assertEqual(self.get("/")[2]["X-Robots-Tag"], "noindex, nofollow")
         self.assertEqual(self.get("/employers.html")[2]["X-Robots-Tag"], "index, follow")
+        # Social preview bots get indexable headers for link unfurling while search engines keep noindex
+        status, bot_body, bot_headers = self.request("GET", "/", headers={"User-Agent": "LinkedInBot/1.0"}, include_headers=True)
+        self.assertEqual((status, bot_headers["X-Robots-Tag"]), (200, "index, follow"))
+        self.assertIn('<meta name="robots" content="index, follow">', bot_body.decode("utf-8"))
+        self.assertEqual(self.request("GET", "/static/brand/og-image.png", include_headers=True)[2]["Cache-Control"],
+                         "public, max-age=3600")
         robots = self.get("/robots.txt")[1]
         self.assertIn("User-agent: LinkedInBot\n", robots)
         self.assertIn("Allow: /\n", robots)
