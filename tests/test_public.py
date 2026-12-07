@@ -2,7 +2,9 @@ import json
 import re
 import unittest
 from datetime import date, timedelta
+from html import unescape
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 import db
 import public
@@ -77,6 +79,97 @@ class PublicPageTests(unittest.TestCase):
         _, privacy, _ = self.get("/privacy")
         self.assertIn("Jobpult (formerly JobDesk)", privacy)
 
+    def test_public_pages_have_complete_https_social_metadata(self):
+        paths = ("/jobs", "/privacy", "/employers.html", f"/job/{self.ids['dev']}")
+        titles = []
+        for path in paths:
+            _, body, _ = self.get(path)
+            self.assertRegex(body, r"<title>[^<]+</title>", path)
+            titles.append(re.search(r"<title>([^<]+)</title>", body).group(1))
+            description = unescape(re.search(r'<meta name="description" content="([^"]*)"', body).group(1))
+            self.assertGreaterEqual(len(description), 120, path)
+            self.assertLessEqual(len(description), 160, path)
+            self.assertIn('<html lang="en">', body, path)
+            canonical = re.search(r'<link rel="canonical" href="([^"]+)"', body).group(1)
+            self.assertTrue(canonical.startswith("https://129-151-219-49.sslip.io/"), path)
+            for key in ("og:type", "og:site_name", "og:locale", "og:title", "og:description",
+                        "og:url", "og:image", "og:image:type", "og:image:width", "og:image:height", "og:image:alt",
+                        "twitter:card", "twitter:title", "twitter:description", "twitter:image", "twitter:image:alt"):
+                self.assertRegex(body, rf'(?:property|name)="{re.escape(key)}"', (path, key))
+            image = re.search(r'<meta property="og:image" content="([^"]+)"', body).group(1)
+            self.assertTrue(image.startswith("https://"), path)
+            self.assertTrue(image.endswith("/static/brand/og-image.png"), path)
+            self.assertIn('<meta property="og:image:width" content="1200">', body, path)
+            self.assertIn('<meta property="og:image:height" content="630">', body, path)
+            self.assertNotIn("localhost", image, path)
+            self.assertNotIn("example.com", image, path)
+        self.assertEqual(len(titles), len(set(titles)))
+
+        status, image_body, headers = self.request("GET", "/static/brand/og-image.png", include_headers=True)
+        self.assertEqual((status, headers["Content-Type"]), (200, "image/png"))
+        self.assertTrue(image_body.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertLess(len(image_body), 1_000_000)
+        width = int.from_bytes(image_body[16:20], "big")
+        height = int.from_bytes(image_body[20:24], "big")
+        self.assertEqual((width, height), (1200, 630))
+        for path, ctype in (("/favicon.ico", "image/x-icon"), ("/apple-touch-icon.png", "image/png")):
+            status, _, headers = self.request("GET", path, include_headers=True)
+            self.assertEqual((status, headers["Content-Type"]), (200, ctype), path)
+        status, root_body, headers = self.request("GET", "/", include_headers=True)
+        root_html = root_body.decode("utf-8")
+        self.assertEqual((status, headers["X-Robots-Tag"]), (200, "noindex, nofollow"))
+        self.assertIn('<meta name="robots" content="noindex, nofollow">', root_html)
+        self.assertIn('rel="icon" href="/apple-touch-icon.png" type="image/png"', root_html)
+        self.assertIn('property="og:image" content="https://129-151-219-49.sslip.io/static/brand/og-image.png"', root_html)
+        self.assertIn('property="og:image:width" content="1200"', root_html)
+        self.assertIn('name="twitter:card" content="summary_large_image"', root_html)
+
+    def test_jobs_landing_has_valid_site_and_application_json_ld(self):
+        _, body, _ = self.get("/jobs")
+        raw = re.search(r'<script type="application/ld\+json">(.*?)</script>', body, re.S).group(1)
+        data = json.loads(raw)
+        self.assertEqual(data["@context"], "https://schema.org")
+        self.assertEqual({item["@type"] for item in data["@graph"]}, {"Organization", "WebSite", "SoftwareApplication"})
+        by_type = {item["@type"]: item for item in data["@graph"]}
+        self.assertEqual(by_type["Organization"]["sameAs"], ["https://github.com/david-adegbola/jobdesk"])
+        self.assertEqual(by_type["WebSite"]["potentialAction"]["@type"], "SearchAction")
+        self.assertNotIn("localhost", raw)
+        self.assertNotIn("example.com", raw)
+
+    def test_breadcrumbs_and_dynamic_domain_and_tracking_param_stripping(self):
+        # BreadcrumbList on sub-landing page and job detail page
+        _, summer_body, _ = self.get("/jobs/summer")
+        summer_ld = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', summer_body, re.S).group(1))
+        self.assertEqual(summer_ld["@type"], "BreadcrumbList")
+        self.assertEqual(summer_ld["itemListElement"][0]["name"], "Jobs")
+
+        _, job_body, _ = self.get(f"/job/{self.ids['nurse']}-sairaanhoitaja")
+        ld_blocks = [json.loads(m) for m in re.findall(r'<script type="application/ld\+json">(.*?)</script>', job_body, re.S)]
+        self.assertEqual([b["@type"] for b in ld_blocks], ["JobPosting", "BreadcrumbList"])
+        self.assertEqual(ld_blocks[1]["itemListElement"][-1]["name"], "Sairaanhoitaja")
+
+        # Tracking query params are stripped from canonical and og:url
+        _, tracked_body, _ = self.get("/jobs?utm_source=linkedin&fbclid=abc123&gclid=xyz")
+        self.assertIn('<link rel="canonical" href="https://129-151-219-49.sslip.io/jobs">', tracked_body)
+        self.assertIn('<meta property="og:url" content="https://129-151-219-49.sslip.io/jobs">', tracked_body)
+
+        # Custom HTTPS production domain propagates everywhere without sslip.io or localhost leaks
+        with patch.object(public.config, "PUBLIC_URL", "https://jobpult.com"):
+            for path in ("/", "/jobs", "/employers.html", "/sitemap.xml", "/robots.txt"):
+                _, body, _ = self.get(path)
+                self.assertIn("https://jobpult.com", body, path)
+                self.assertNotIn("129-151-219-49.sslip.io", body, path)
+                self.assertNotIn("localhost", body, path)
+
+    def test_social_image_overrides_accept_only_png_and_jpeg(self):
+        body = public.layout("Preview · Jobpult", "A test description.", "", "/preview",
+                             og_image="/static/preview.jpg")
+        self.assertIn('property="og:image:type" content="image/jpeg"', body)
+        self.assertIn('property="og:image" content="https://129-151-219-49.sslip.io/static/preview.jpg"', body)
+        with self.assertRaises(ValueError):
+            public.layout("Preview · Jobpult", "A test description.", "", "/preview",
+                          og_image="/static/preview.svg")
+
     def test_only_open_shared_feed_and_employer_ads_are_public(self):
         status, body, headers = self.get("/jobs")
         self.assertEqual((status, headers["X-Robots-Tag"]), (200, "index, follow"))
@@ -88,6 +181,11 @@ class PublicPageTests(unittest.TestCase):
             self.assertEqual(self.get(f"/job/{self.ids[key]}")[0], 404, key)
         sitemap = self.get("/sitemap.xml")[1]
         self.assertIn(f"/job/{self.ids['dev']}-junior-software-developer", sitemap)
+        self.assertIn("https://129-151-219-49.sslip.io/privacy", sitemap)
+        self.assertIn("https://129-151-219-49.sslip.io/employers.html", sitemap)
+        self.assertNotIn("localhost", sitemap)
+        self.assertNotIn("example.com", sitemap)
+        ElementTree.fromstring(sitemap.encode("utf-8"))
         for key in ("private", "community", "unlisted", "tmt", "closed"):
             self.assertNotIn(f"/job/{self.ids[key]}-", sitemap, key)
 
@@ -135,7 +233,7 @@ class PublicPageTests(unittest.TestCase):
             self.assertEqual((status, headers["X-Robots-Tag"]), (200, "index, follow"), path)
             self.assertIn(f"<h1>{h1}</h1>", body)
             self.assertEqual(sorted(re.findall(r'<h3><a href="/job/[^"]+"[^>]*>([^<]+)</a>', body)), sorted(titles), path)
-            self.assertIn(f'rel="canonical" href="http://localhost:8765{path}"', body)
+            self.assertIn(f'rel="canonical" href="https://129-151-219-49.sslip.io{path}"', body)
         self.assertEqual(self.get("/jobs/town/nowhere")[0], 404)
         self.assertEqual(self.get("/jobs/colour/blue")[0], 404)
         status, _, headers = self.get("/jobs/field/law/town/utsjoki")      # exists, but nothing open: not indexed
@@ -196,7 +294,9 @@ class PublicPageTests(unittest.TestCase):
             self.assertIn("privacy-missing", body)
             self.assertEqual(headers["X-Robots-Tag"], "noindex, nofollow")
             self.assertEqual(self.get("/jobs")[2]["X-Robots-Tag"], "noindex, nofollow")   # even with the switch on
-            self.assertEqual(self.get("/robots.txt")[1], "User-agent: *\nDisallow: /\n")
+            robots = self.get("/robots.txt")[1]
+            self.assertIn("Disallow: /\n", robots)
+            self.assertIn("Sitemap: https://129-151-219-49.sslip.io/sitemap.xml", robots)
 
     def test_until_indexing_is_switched_on_nothing_is_indexed(self):
         with patch.object(public.config, "PUBLIC_INDEXING", False):
@@ -205,7 +305,9 @@ class PublicPageTests(unittest.TestCase):
                 self.assertEqual((status, headers["X-Robots-Tag"]), (200, "noindex, nofollow"), path)
                 if path != "/employers.html":
                     self.assertIn('<meta name="robots" content="noindex, nofollow">', body)
-            self.assertEqual(self.get("/robots.txt")[1], "User-agent: *\nDisallow: /\n")
+            robots = self.get("/robots.txt")[1]
+            self.assertIn("Disallow: /\n", robots)
+            self.assertIn("Sitemap: https://129-151-219-49.sslip.io/sitemap.xml", robots)
 
     def test_the_rest_of_the_site_stays_out_of_search_engines(self):
         _, _, headers = self.request("GET", "/api/state", include_headers=True)
@@ -214,7 +316,8 @@ class PublicPageTests(unittest.TestCase):
         self.assertEqual(self.get("/employers.html")[2]["X-Robots-Tag"], "index, follow")
         robots = self.get("/robots.txt")[1]
         self.assertIn("Disallow: /api/", robots)
-        self.assertIn("Sitemap: http://localhost:8765/sitemap.xml", robots)
+        self.assertIn("Sitemap: https://129-151-219-49.sslip.io/sitemap.xml", robots)
+        self.assertNotIn("localhost", robots)
 
 
 if __name__ == "__main__":

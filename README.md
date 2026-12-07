@@ -91,6 +91,7 @@ Jobpult reads environment variables only (it does not auto-load `.env`). See [`.
 | `JOBDESK_LLM_MODEL` | `claude-haiku-5-5` | Model used in `live` mode |
 | `JOBDESK_AI_DAILY_LIMIT` | `200` | Daily AI shortlist checks per member |
 | `JOBDESK_PUBLIC_INDEXING` | `0` | Set `1` only after privacy controller details (`JOBDESK_PRIVACY_CONTROLLER`, `JOBDESK_PRIVACY_CONTACT`, `JOBDESK_HOSTING`) are set |
+| `JOBDESK_TWITTER_CREATOR` | *(empty)* | Optional X/Twitter creator handle for public-page cards |
 | `JOBDESK_TMT_API_URL` / `JOBDESK_TMT_API_KEY` | *(empty)* | Työmarkkinatori search API credentials |
 | `JOBDESK_ENABLE_SOURCES` | *(empty)* | Comma-separated opt-in sources with written site permission |
 
@@ -132,6 +133,22 @@ python3 scripts/check_untranslated.py
    ```bash
    deploy/deploy.sh ubuntu@<server-ip>
    ```
+
+### Public search indexing and link previews
+
+The public job pages, employer form, and privacy notice use the HTTPS canonical host `https://129-151-219-49.sslip.io`.
+On the production server, set `JOBDESK_PUBLIC_URL=https://129-151-219-49.sslip.io` and enable
+`JOBDESK_PUBLIC_INDEXING=1` only after the privacy controller, contact, and hosting details are complete.
+The signed-in workspace remains `noindex`. The server generates `robots.txt` and `sitemap.xml` from currently
+indexable pages and live public job listings.
+
+The default social preview image is `static/brand/og-image.png` (1200×630 PNG); page-specific PNG/JPEG
+overrides are supported via `public.layout()`.
+
+After enabling indexing, verify `https://129-151-219-49.sslip.io/robots.txt`, `/sitemap.xml`, and the canonical,
+Open Graph, X card, and PNG icon/image URLs over HTTPS, including the preview image dimensions. Submit the sitemap in Google Search Console and Bing
+Webmaster Tools. Refresh a representative public URL in LinkedIn Post Inspector; X, Slack, and WhatsApp may also
+cache previews, so re-share or refresh those URLs after changing preview metadata.
 
 | Day-to-day task | Command |
 |---|---|

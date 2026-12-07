@@ -8,6 +8,7 @@ It listens on 127.0.0.1 and keeps its data in data/jobdesk.db (git-ignored). On 
 holds, with Caddy in front for HTTPS and the login (see deploy/). Paths and port: config.py.
 """
 
+import hashlib
 import json
 import re
 import sys
@@ -18,6 +19,7 @@ import webbrowser
 from datetime import date, datetime, timedelta, timezone
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from html import escape
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -224,7 +226,6 @@ def visible_applications(user):
 
 
 def _text_hash(text):
-    import hashlib
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -2777,6 +2778,9 @@ class Handler(BaseHTTPRequestHandler):
         extra = {"X-Robots-Tag": public.indexable()} if rel == "employers.html" else {}
         stat = file.stat()
         etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+        if rel in ("index.html", "employers.html"):
+            state = etag + public._seo_origin() + config.TWITTER_CREATOR + (public.indexable() if rel == "employers.html" else "")
+            etag = f'"{hashlib.sha256(state.encode("utf-8")).hexdigest()}"'
         if file.suffix == ".woff2":          # fonts never change under the same name
             extra["Cache-Control"] = "public, max-age=31536000, immutable"
         else:                                # keep a copy, but ask each time whether it changed (304 if not)
@@ -2788,7 +2792,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header(key, value)
             self.end_headers()
             return
-        self.send(200, file.read_bytes(), types.get(file.suffix, "application/octet-stream"), extra)
+        body = file.read_bytes()
+        if rel in ("index.html", "employers.html"):
+            body = public.render_static_seo_html(rel, body)
+        self.send(200, body, types.get(file.suffix, "application/octet-stream"), extra)
 
     def do_GET(self):
         self.dispatch("GET")

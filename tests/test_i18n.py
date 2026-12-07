@@ -18,7 +18,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Messages that never reach a page: the removed News desk and the administrator script's own checks
 NOT_SHOWN = {"News state must be an object.", "News state must include a boolean read or saved value.",
              "That email address already has an account. Use a separate address for the administrator.",
-             "The authenticator secret is missing or malformed.", "The name must be 100 characters or fewer."}
+             "The authenticator secret is missing or malformed.", "The name must be 100 characters or fewer.",
+             "Social preview images must use an absolute HTTPS or root-relative PNG/JPEG path."}
 
 
 class CatalogueTests(unittest.TestCase):

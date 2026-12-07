@@ -24,7 +24,7 @@ import re
 import unicodedata
 from datetime import date, datetime
 from html import escape
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import config
 import db
@@ -42,6 +42,10 @@ from core import places as core_places
 PAGE_SIZE = 20
 EXCERPT_CHARS = 600
 PUBLIC_EXTRA_SOURCES = {"Employer", "Demo"}       # not in sources.json; Demo only exists in development data
+CANONICAL_ORIGIN = "https://129-151-219-49.sslip.io"
+OG_IMAGE_PATH = "/static/brand/og-image.png"
+OG_IMAGE_WIDTH = 1200
+OG_IMAGE_HEIGHT = 630
 INDEX = "index, follow"
 NOINDEX = "noindex, follow"
 
@@ -55,6 +59,28 @@ def indexable():
     """What a page that may be indexed says: index only when JOBDESK_PUBLIC_INDEXING is on (default off) and
     the privacy notice is complete."""
     return INDEX if config.PUBLIC_INDEXING and privacy_complete() else "noindex, nofollow"
+
+
+def _seo_origin():
+    """Use the configured HTTPS host, but never publish local or example URLs in SEO metadata."""
+    parsed = urlsplit(config.PUBLIC_URL)
+    hostname = (parsed.hostname or "").lower()
+    if (parsed.scheme == "https" and hostname and hostname not in {"localhost", "127.0.0.1", "::1", "example.com"}
+            and not hostname.endswith((".example", ".test"))):
+        return f"https://{parsed.netloc}"
+    return CANONICAL_ORIGIN
+
+
+def _meta_description(description):
+    description = " ".join((description or "").split())
+    if not description:
+        description = "Find jobs, internships, summer jobs and thesis positions in Finland with Jobpult."
+    if len(description) < 120:
+        description += " Explore role details and application guidance for students and graduates in Finland."
+    if len(description) > 160:
+        description = description[:157].rsplit(" ", 1)[0].rstrip(" .,:;") + "..."
+    return description
+
 
 LEVEL_NOUN = {"thesis": "Thesis positions", "internship": "Internships", "trainee": "Trainee programmes",
               "entry": "Entry-level jobs", "experienced": "Jobs for experienced people"}
@@ -270,9 +296,28 @@ def card(job):
             f'<p class="job-meta muted">{meta}</p><p class="job-tags">{tags}</p></div></article>')
 
 
-def layout(title, description, body, canonical, robots=INDEX, extra_head=""):
-    url = config.PUBLIC_URL.rstrip("/") + canonical
-    image = config.PUBLIC_URL.rstrip("/") + "/static/brand/icon-512.png"
+def layout(title, description, body, canonical, robots=INDEX, extra_head="", og_type="website",
+           og_image=OG_IMAGE_PATH, og_image_alt="Jobpult — Jobs, internships and summer jobs in Finland",
+           og_image_width=OG_IMAGE_WIDTH, og_image_height=OG_IMAGE_HEIGHT):
+    origin = _seo_origin()
+    url = origin + canonical
+    if og_image.startswith("https://"):
+        image = og_image
+    elif og_image.startswith("/"):
+        image = origin + og_image
+    else:
+        image = ""
+    image_path = image.split("?", 1)[0].lower()
+    if not image or not image_path.endswith((".png", ".jpg", ".jpeg")):
+        raise ValueError("Social preview images must use an absolute HTTPS or root-relative PNG/JPEG path.")
+    image_type = "image/png" if image_path.endswith(".png") else "image/jpeg"
+    image_dims = ""
+    if og_image_width and og_image_height:
+        image_dims = (f'\n  <meta property="og:image:width" content="{int(og_image_width)}">'
+                      f'\n  <meta property="og:image:height" content="{int(og_image_height)}">')
+    description = _meta_description(description)
+    creator = getattr(config, "TWITTER_CREATOR", "")
+    twitter_creator = f'\n  <meta name="twitter:creator" content="{escape(creator)}">' if creator else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -282,14 +327,24 @@ def layout(title, description, body, canonical, robots=INDEX, extra_head=""):
   <meta name="description" content="{escape(description)}">
   <meta name="robots" content="{robots}">
   <link rel="canonical" href="{escape(url)}">
+  <meta property="og:type" content="{escape(og_type)}">
+  <meta property="og:locale" content="en_US">
   <meta property="og:title" content="{escape(title)}">
   <meta property="og:description" content="{escape(description)}">
   <meta property="og:url" content="{escape(url)}">
+  <meta property="og:image" content="{escape(image)}">
+  <meta property="og:image:type" content="{image_type}">{image_dims}
+  <meta property="og:image:alt" content="{escape(og_image_alt)}">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="{escape(title)}">
+  <meta name="twitter:description" content="{escape(description)}">
+  <meta name="twitter:image" content="{escape(image)}">
+  <meta name="twitter:image:alt" content="{escape(og_image_alt)}">{twitter_creator}
   <meta name="theme-color" content="#FBF7EF" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#12110D" media="(prefers-color-scheme: dark)">
   {FIRST_PAINT_SCRIPT}
   <meta property="og:site_name" content="Jobpult">
-  <meta property="og:image" content="{escape(image)}">
+  <link rel="icon" href="/apple-touch-icon.png" type="image/png" sizes="180x180">
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -326,6 +381,68 @@ def layout(title, description, body, canonical, robots=INDEX, extra_head=""):
 """
 
 
+def _website_json_ld():
+    origin = _seo_origin()
+    return json.dumps({
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "Organization",
+                "@id": f"{origin}/#organization",
+                "name": "Jobpult",
+                "url": f"{origin}/jobs",
+                "logo": f"{origin}/static/brand/icon-512.png",
+                "sameAs": ["https://github.com/david-adegbola/jobdesk"],
+            },
+            {
+                "@type": "WebSite",
+                "@id": f"{origin}/#website",
+                "name": "Jobpult",
+                "url": f"{origin}/jobs",
+                "description": "Find jobs, internships, summer jobs and thesis positions in Finland.",
+                "inLanguage": "en",
+                "publisher": {"@id": f"{origin}/#organization"},
+                "potentialAction": {
+                    "@type": "SearchAction",
+                    "target": {
+                        "@type": "EntryPoint",
+                        "urlTemplate": f"{origin}/jobs?q={{search_term_string}}",
+                    },
+                    "query-input": "required name=search_term_string",
+                },
+                "sameAs": ["https://github.com/david-adegbola/jobdesk"],
+            },
+            {
+                "@type": "SoftwareApplication",
+                "name": "Jobpult",
+                "applicationCategory": "BusinessApplication",
+                "operatingSystem": "Web",
+                "url": f"{origin}/jobs",
+                "description": "Job search, CV preparation and application tracking for students and graduates in Finland.",
+                "publisher": {"@id": f"{origin}/#organization"},
+                "sameAs": ["https://github.com/david-adegbola/jobdesk"],
+            },
+        ],
+    }, ensure_ascii=False).replace("<", "\\u003c")
+
+
+def _breadcrumb_json_ld(items):
+    origin = _seo_origin()
+    return json.dumps({
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+            {
+                "@type": "ListItem",
+                "position": index,
+                "name": name,
+                "item": origin + href,
+            }
+            for index, (name, href) in enumerate(items, start=1)
+        ],
+    }, ensure_ascii=False).replace("<", "\\u003c")
+
+
 def _ad_slot(name):
     """A reserved place for an advert (AdSense is not switched on; JOBDESK_AD_SLOTS=1 shows the space)."""
     return f'<aside class="ad-slot" data-ad-slot="{name}" aria-label="Advertisement"></aside>' if config.AD_SLOTS else ""
@@ -343,7 +460,8 @@ def landing(path, query=""):
     """(status, html, robots) for /jobs and its landing paths; status 404 when the path is unknown."""
     f = filters_for_path(path)
     if f is None:
-        return 404, layout("Page not found · Jobpult", "", '<h1>Page not found</h1><p><a href="/jobs">See all open jobs</a></p>',
+        return 404, layout("Page not found · Jobpult", "This Jobpult page could not be found.",
+                           '<h1>Page not found</h1><p><a href="/jobs">See all open jobs</a></p>',
                            "/jobs", NOINDEX), NOINDEX
     asked = search.parse_filters(query)
     f["q"], f["page"], f["sort"] = asked["q"], asked["page"], asked["sort"]
@@ -351,7 +469,7 @@ def landing(path, query=""):
     shown, page, pages = search.page_of(results, f["page"], PAGE_SIZE)
     h1, title, description = describe(f)
     canonical = path_for(f) + (f"?page={page}" if page > 1 else "")
-    robots = indexable() if results and not f["q"] and f["sort"] == "newest" else NOINDEX
+    robots = indexable() if results and page == 1 and not f["q"] and f["sort"] == "newest" else NOINDEX
     places = core_places.load()
 
     # Our own words about what is listed (not only the ads themselves)
@@ -411,7 +529,13 @@ def landing(path, query=""):
             + '<div class="public-related">'
             + _links("By town", town_links) + _links("By field", field_links) + _links("By level", level_links)
             + "</div>")
-    return 200, layout(title, description, body, canonical, robots), robots
+    structured = ""
+    if robots == INDEX:
+        if path == "/jobs":
+            structured = f'\n  <script type="application/ld+json">{_website_json_ld()}</script>'
+        else:
+            structured = f'\n  <script type="application/ld+json">{_breadcrumb_json_ld([("Jobs", "/jobs"), (h1, path_for(f))])}</script>'
+    return 200, layout(title, description, body, canonical, robots, structured), robots
 
 
 def _json_ld(job):
@@ -503,10 +627,16 @@ def job_page(job_id):
             f'<p class="muted small">From {escape("the employer" if job.get("source") == "Employer" else job.get("source") or "")}'
             + (f' {escape(attribution)}' if attribution else "") + "</p>")
     robots = NOINDEX if closed else indexable()
-    head = "" if closed else f'\n  <script type="application/ld+json">{_json_ld(job)}</script>'
-    description = " · ".join(x for x in [job.get("company") or "", _place(job), ", ".join(_tags(job)[:3])] if x)
+    head = ""
+    if robots == INDEX:
+        breadcrumb_items = [("Jobs", "/jobs")] + crumbs + [(job["title"], job_path(job))]
+        head = (f'\n  <script type="application/ld+json">{_json_ld(job)}</script>'
+                f'\n  <script type="application/ld+json">{_breadcrumb_json_ld(breadcrumb_items)}</script>')
+    description = (f"{job['title']} at {job.get('company') or 'an employer'} in {_place(job) or 'Finland'}. "
+                   f"{', '.join(_tags(job)[:3])}. Read the requirements and apply through the original listing.")
     return 200, layout(f"{job['title']} · {job.get('company') or 'Jobpult'}", description, body, job_path(job),
-                       robots, head), robots
+                       robots, head, og_type="article",
+                       og_image_alt=f"Jobpult opportunity: {job['title']}"), robots
 
 
 # ---------------------------------------------------------------- privacy notice
@@ -589,7 +719,8 @@ Recruiters' names and phone numbers in them are never shown on the public pages.
 <li><strong>Complain</strong> to the Data Protection Ombudsman (<a href="https://tietosuoja.fi/en">tietosuoja.fi</a>).</li>
 </ul>"""
     robots = indexable() if privacy_complete() else "noindex, nofollow"
-    return 200, layout("Privacy · Jobpult", "How Jobpult handles the data of visitors, members and employers.",
+    return 200, layout("Privacy · Jobpult",
+                       "How Jobpult handles visitor, member and employer data, including retention, security and contact details.",
                        body, "/privacy", robots), robots
 
 
@@ -597,11 +728,18 @@ Recruiters' names and phone numbers in them are never shown on the public pages.
 
 def sitemap_urls():
     """Landing pages with open ads (combinations need a few) and every open public job."""
+    if indexable() != INDEX:
+        return []
     jobs = public_jobs()
-    base = config.PUBLIC_URL.rstrip("/")
+    base = _seo_origin()
     results, facets = search.run(jobs, {**search.parse_filters(""), "field": []}, finnish_free)
     today = date.today().isoformat()
-    urls = [("/jobs", today)]
+    urls = []
+    if results:
+        urls.append(("/jobs", today))
+    if privacy_complete():
+        urls.append(("/privacy", today))
+    urls.append(("/employers.html", today))
     if facets["summer"]:
         urls.append(("/jobs/summer", today))
     if facets["no_finnish"]:
@@ -635,10 +773,24 @@ def sitemap_xml():
             + entries + "</urlset>\n")
 
 
+def render_static_seo_html(rel, raw_bytes):
+    """Apply live canonical origin, robots policy and optional Twitter creator to static HTML entry points."""
+    body = raw_bytes.replace(CANONICAL_ORIGIN.encode("utf-8"), _seo_origin().encode("utf-8"))
+    if rel == "employers.html":
+        body = body.replace(b'<meta name="robots" content="noindex, nofollow">',
+                            f'<meta name="robots" content="{indexable()}">'.encode("utf-8"))
+    creator = getattr(config, "TWITTER_CREATOR", "")
+    if creator:
+        tag = f'  <meta name="twitter:creator" content="{escape(creator)}">\n</head>'.encode("utf-8")
+        body = body.replace(b"</head>", tag, 1)
+    return body
+
+
 def robots_txt():
-    base = config.PUBLIC_URL.rstrip("/")
+    base = _seo_origin()
     if indexable() != INDEX:
-        return "User-agent: *\nDisallow: /\n"
-    return ("User-agent: *\nAllow: /jobs\nAllow: /job/\nAllow: /employers.html\nAllow: /static/\n"
-            "Disallow: /api/\nDisallow: /\n"
+        return f"User-agent: *\nDisallow: /\n\nSitemap: {base}/sitemap.xml\n"
+    return ("User-agent: *\nAllow: /jobs\nAllow: /job/\nAllow: /privacy\nAllow: /employers.html\nAllow: /static/\n"
+            "Allow: /favicon.ico\nAllow: /apple-touch-icon.png\n"
+            "Disallow: /api/\nDisallow: /admin\nDisallow: /auth\nDisallow: /login\nDisallow: /\n"
             f"\nSitemap: {base}/sitemap.xml\n")

@@ -11,6 +11,7 @@ JOBDESK_ENABLE_SOURCES    job sources that are off in sources.json to read anywa
                           given written permission (default: none)
 JOBDESK_OPEN_SIGNUP       1 (default): anyone can create an account with their email; 0: invitation codes only
 JOBDESK_PUBLIC_URL        the site's address, used in sign-in links (default http://localhost:8765)
+JOBDESK_TWITTER_CREATOR   optional X/Twitter creator handle for public-page card metadata
 JOBDESK_EMAIL_BACKEND     log (default, development), smtp or memory; see mailer.py
 JOBDESK_AI_DAILY_LIMIT    AI checks per member per day on the Shortlist page (default 200)
 """
@@ -47,6 +48,7 @@ AD_SLOTS = os.environ.get("JOBDESK_AD_SLOTS", "0") == "1"
 OPEN_SIGNUP = os.environ.get("JOBDESK_OPEN_SIGNUP", "1") == "1"
 # The address in sign-in links (no trailing slash), e.g. https://jobpult.com
 PUBLIC_URL = os.environ.get("JOBDESK_PUBLIC_URL", "http://localhost:8765").rstrip("/")
+TWITTER_CREATOR = os.environ.get("JOBDESK_TWITTER_CREATOR", "").strip()
 # Pilot cost guard: AI checks per member per day on the Shortlist page
 AI_DAILY_LIMIT = int(os.environ.get("JOBDESK_AI_DAILY_LIMIT", "200"))
 # Optional fine-grained GitHub PAT (Contents: read-only) for the admin CV repository sync; never logged or exposed.
