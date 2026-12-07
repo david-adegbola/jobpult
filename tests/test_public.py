@@ -315,6 +315,8 @@ class PublicPageTests(unittest.TestCase):
         self.assertEqual(self.get("/")[2]["X-Robots-Tag"], "noindex, nofollow")
         self.assertEqual(self.get("/employers.html")[2]["X-Robots-Tag"], "index, follow")
         robots = self.get("/robots.txt")[1]
+        self.assertIn("User-agent: LinkedInBot\n", robots)
+        self.assertIn("Allow: /\n", robots)
         self.assertIn("Disallow: /api/", robots)
         self.assertIn("Sitemap: https://129-151-219-49.sslip.io/sitemap.xml", robots)
         self.assertNotIn("localhost", robots)

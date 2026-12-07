@@ -786,11 +786,26 @@ def render_static_seo_html(rel, raw_bytes):
     return body
 
 
+SOCIAL_PREVIEW_BOTS = (
+    "LinkedInBot",
+    "Twitterbot",
+    "facebookexternalhit",
+    "Slackbot-LinkExpanding",
+    "WhatsApp",
+    "Discordbot",
+)
+
+
 def robots_txt():
     base = _seo_origin()
+    # Social link unfurlers may read public pages and root OG tags while private/API routes stay blocked.
+    social_block = (
+        "".join(f"User-agent: {bot}\n" for bot in SOCIAL_PREVIEW_BOTS)
+        + "Allow: /\nDisallow: /api/\nDisallow: /admin\nDisallow: /auth\nDisallow: /login\n\n"
+    )
     if indexable() != INDEX:
-        return f"User-agent: *\nDisallow: /\n\nSitemap: {base}/sitemap.xml\n"
-    return ("User-agent: *\nAllow: /jobs\nAllow: /job/\nAllow: /privacy\nAllow: /employers.html\nAllow: /static/\n"
-            "Allow: /favicon.ico\nAllow: /apple-touch-icon.png\n"
+        return f"{social_block}User-agent: *\nDisallow: /\n\nSitemap: {base}/sitemap.xml\n"
+    return (f"{social_block}User-agent: *\nAllow: /$\nAllow: /jobs\nAllow: /job/\nAllow: /privacy\n"
+            "Allow: /employers.html\nAllow: /static/\nAllow: /favicon.ico\nAllow: /apple-touch-icon.png\n"
             "Disallow: /api/\nDisallow: /admin\nDisallow: /auth\nDisallow: /login\nDisallow: /\n"
             f"\nSitemap: {base}/sitemap.xml\n")
