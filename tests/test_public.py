@@ -145,7 +145,7 @@ class PublicPageTests(unittest.TestCase):
         self.assertEqual(data["@context"], "https://schema.org")
         self.assertEqual({item["@type"] for item in data["@graph"]}, {"Organization", "WebSite", "SoftwareApplication"})
         by_type = {item["@type"]: item for item in data["@graph"]}
-        self.assertEqual(by_type["Organization"]["sameAs"], ["https://github.com/david-adegbola/jobdesk"])
+        self.assertEqual(by_type["Organization"]["sameAs"], ["https://github.com/david-adegbola/jobpult"])
         self.assertEqual(by_type["WebSite"]["potentialAction"]["@type"], "SearchAction")
         self.assertNotIn("localhost", raw)
         self.assertNotIn("example.com", raw)

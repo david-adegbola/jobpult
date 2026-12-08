@@ -428,7 +428,7 @@ def _website_json_ld():
                 "name": "Jobpult",
                 "url": f"{origin}/jobs",
                 "logo": f"{origin}/static/brand/icon-512.png",
-                "sameAs": ["https://github.com/david-adegbola/jobdesk"],
+                "sameAs": ["https://github.com/david-adegbola/jobpult"],
             },
             {
                 "@type": "WebSite",
@@ -446,7 +446,7 @@ def _website_json_ld():
                     },
                     "query-input": "required name=search_term_string",
                 },
-                "sameAs": ["https://github.com/david-adegbola/jobdesk"],
+                "sameAs": ["https://github.com/david-adegbola/jobpult"],
             },
             {
                 "@type": "SoftwareApplication",
@@ -456,7 +456,7 @@ def _website_json_ld():
                 "url": f"{origin}/jobs",
                 "description": "Job search, CV preparation and application tracking for students and graduates in Finland.",
                 "publisher": {"@id": f"{origin}/#organization"},
-                "sameAs": ["https://github.com/david-adegbola/jobdesk"],
+                "sameAs": ["https://github.com/david-adegbola/jobpult"],
             },
         ],
     }, ensure_ascii=False).replace("<", "\\u003c")
