@@ -64,6 +64,20 @@ class PublicPageTests(unittest.TestCase):
         status, body, headers = self.request("GET", path, headers={"Cookie": ""}, include_headers=True)
         return status, body.decode("utf-8") if isinstance(body, bytes) else body, headers
 
+    def test_unknown_addresses_get_the_not_found_page_and_missing_assets_stay_plain(self):
+        for path, headline in (("/no-such-page", "This page isn’t hiring."), ("/old/page.html", "This page isn’t hiring."),
+                               ("/jobs/town/nowhere", "This page isn’t hiring."),
+                               ("/job/999999-gone", "This job has left the board.")):
+            status, body, headers = self.get(path)
+            self.assertEqual(status, 404, path)
+            self.assertIn(headline, body, path)
+            self.assertIn('<meta name="robots" content="noindex, follow">', body, path)
+            self.assertIn('class="not-found-search" role="search" action="/jobs"', body, path)
+            self.assertIn("noindex", headers.get("X-Robots-Tag", ""), path)
+        for path in ("/missing.js", "/static/nothing.png"):
+            status, body, headers = self.get(path)
+            self.assertEqual((status, body), (404, "Not found"), path)
+
     def test_pages_carry_the_jobpult_name_mark_and_icons(self):
         _, body, _ = self.get("/jobs")
         self.assertIn('<span>jobpult</span>', body)                       # the wordmark is lowercase

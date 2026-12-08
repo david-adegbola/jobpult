@@ -381,6 +381,42 @@ def layout(title, description, body, canonical, robots=INDEX, extra_head="", og_
 """
 
 
+_NOT_FOUND = {
+    # kind: (page title, eyebrow, headline, lede), each with its i18n key suffix
+    "page": ("Page not found · Jobpult", "Page not found", "This page isn’t hiring.",
+             "The address may be mistyped, or the page has moved. Every open job is still here."),
+    "job": ("Job not found · Jobpult", "Job not found", "This job has left the board.",
+            "The employer may have filled it or taken the ad down. Similar jobs are probably still open."),
+}
+
+
+def not_found(kind="page"):
+    """(404, html, robots) for an unknown public address ("page") or a job that is no longer listed ("job")."""
+    title, eyebrow, headline, lede = _NOT_FOUND[kind]
+    links = (("/jobs", "public.nav.jobs", "Find jobs"), ("/jobs/summer", "public.nav.summer", "Summer jobs"),
+             ("/jobs/no-finnish", "public.nav.noFinnish", "Finnish not required"),
+             ("/employers.html", "public.nav.employers", "For employers"))
+    items = "".join(f'<li><a href="{href}" data-i18n="{key}">{text}</a></li>' for href, key, text in links)
+    body = f"""<section class="not-found" aria-labelledby="not-found-title">
+  <div class="not-found-copy">
+    <p class="not-found-code"><span class="not-found-badge">404</span><span data-i18n="notFound.{kind}.eyebrow">{eyebrow}</span></p>
+    <h1 id="not-found-title" data-i18n="notFound.{kind}.title">{headline}</h1>
+    <p class="lede" data-i18n="notFound.{kind}.lede">{lede}</p>
+    <form class="not-found-search" role="search" action="/jobs" method="get">
+      <input type="search" name="q" aria-label="Search jobs" data-i18n-label="discover.search.label"
+             placeholder="Job title, skill or employer, in English or Finnish">
+      <button type="submit" data-i18n="discover.search.button">Search</button>
+    </form>
+    <nav aria-label="Popular pages" data-i18n-label="notFound.links"><ul class="not-found-links">{items}</ul></nav>
+  </div>
+  <div class="not-found-art" aria-hidden="true">
+    <span class="not-found-digits">404</span>
+    <img src="/static/brand/pult-thinking.svg" width="200" height="200" alt="">
+  </div>
+</section>"""
+    return 404, layout(title, lede, body, "/jobs", NOINDEX), NOINDEX
+
+
 def _website_json_ld():
     origin = _seo_origin()
     return json.dumps({
@@ -460,9 +496,7 @@ def landing(path, query=""):
     """(status, html, robots) for /jobs and its landing paths; status 404 when the path is unknown."""
     f = filters_for_path(path)
     if f is None:
-        return 404, layout("Page not found · Jobpult", "This Jobpult page could not be found.",
-                           '<h1>Page not found</h1><p><a href="/jobs">See all open jobs</a></p>',
-                           "/jobs", NOINDEX), NOINDEX
+        return not_found("page")
     asked = search.parse_filters(query)
     f["q"], f["page"], f["sort"] = asked["q"], asked["page"], asked["sort"]
     results, facets = search.run(public_jobs(), f, finnish_free)
@@ -587,8 +621,7 @@ def job_page(job_id):
     """(status, html, robots) for /job/<id>-<slug>."""
     job = db.get_job(job_id)
     if not job or not is_public(job, include_closed=True):
-        return 404, layout("Job not found · Jobpult", "", '<h1>This job isn\'t listed</h1><p><a href="/jobs">See all open jobs</a></p>',
-                           "/jobs", NOINDEX), NOINDEX
+        return not_found("job")
     closed = job.get("listing_status") == "expired"
     places = core_places.load()
     tags = db.tags_of(job)

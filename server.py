@@ -2776,6 +2776,9 @@ class Handler(BaseHTTPRequestHandler):
         rel = "index.html" if path in ("/", "") else path.lstrip("/")
         file = (APP / rel).resolve() if rel.startswith("static/") else (STATIC / rel).resolve()
         if not str(file).startswith(str(STATIC)) or not file.is_file():
+            # A page address gets the designed page; a missing asset (script, image, font) stays a short text reply
+            if not rel.startswith("static/") and Path(rel).suffix in ("", ".html", ".htm", ".php"):
+                return self.send(*_public_html(self, *public.not_found()))
             return self.send(404, b"Not found", "text/plain")
         types = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml; charset=utf-8",
