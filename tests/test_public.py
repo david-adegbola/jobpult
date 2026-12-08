@@ -91,7 +91,7 @@ class PublicPageTests(unittest.TestCase):
             self.assertLessEqual(len(description), 160, path)
             self.assertIn('<html lang="en">', body, path)
             canonical = re.search(r'<link rel="canonical" href="([^"]+)"', body).group(1)
-            self.assertTrue(canonical.startswith("https://129-151-219-49.sslip.io/"), path)
+            self.assertTrue(canonical.startswith("https://jobpult.duckdns.org/"), path)
             for key in ("og:type", "og:site_name", "og:locale", "og:title", "og:description",
                         "og:url", "og:image", "og:image:type", "og:image:width", "og:image:height", "og:image:alt",
                         "twitter:card", "twitter:title", "twitter:description", "twitter:image", "twitter:image:alt"):
@@ -120,7 +120,7 @@ class PublicPageTests(unittest.TestCase):
         self.assertEqual((status, headers["X-Robots-Tag"]), (200, "noindex, nofollow"))
         self.assertIn('<meta name="robots" content="noindex, nofollow">', root_html)
         self.assertIn('rel="icon" href="/apple-touch-icon.png" type="image/png"', root_html)
-        self.assertIn('property="og:image" content="https://129-151-219-49.sslip.io/static/brand/og-image.png"', root_html)
+        self.assertIn('property="og:image" content="https://jobpult.duckdns.org/static/brand/og-image.png"', root_html)
         self.assertIn('property="og:image:width" content="1200"', root_html)
         self.assertIn('name="twitter:card" content="summary_large_image"', root_html)
 
@@ -150,22 +150,22 @@ class PublicPageTests(unittest.TestCase):
 
         # Tracking query params are stripped from canonical and og:url
         _, tracked_body, _ = self.get("/jobs?utm_source=linkedin&fbclid=abc123&gclid=xyz")
-        self.assertIn('<link rel="canonical" href="https://129-151-219-49.sslip.io/jobs">', tracked_body)
-        self.assertIn('<meta property="og:url" content="https://129-151-219-49.sslip.io/jobs">', tracked_body)
+        self.assertIn('<link rel="canonical" href="https://jobpult.duckdns.org/jobs">', tracked_body)
+        self.assertIn('<meta property="og:url" content="https://jobpult.duckdns.org/jobs">', tracked_body)
 
-        # Custom HTTPS production domain propagates everywhere without sslip.io or localhost leaks
+        # Custom HTTPS production domain propagates everywhere without default-domain or localhost leaks
         with patch.object(public.config, "PUBLIC_URL", "https://jobpult.com"):
             for path in ("/", "/jobs", "/employers.html", "/sitemap.xml", "/robots.txt"):
                 _, body, _ = self.get(path)
                 self.assertIn("https://jobpult.com", body, path)
-                self.assertNotIn("129-151-219-49.sslip.io", body, path)
+                self.assertNotIn("jobpult.duckdns.org", body, path)
                 self.assertNotIn("localhost", body, path)
 
     def test_social_image_overrides_accept_only_png_and_jpeg(self):
         body = public.layout("Preview · Jobpult", "A test description.", "", "/preview",
                              og_image="/static/preview.jpg")
         self.assertIn('property="og:image:type" content="image/jpeg"', body)
-        self.assertIn('property="og:image" content="https://129-151-219-49.sslip.io/static/preview.jpg"', body)
+        self.assertIn('property="og:image" content="https://jobpult.duckdns.org/static/preview.jpg"', body)
         with self.assertRaises(ValueError):
             public.layout("Preview · Jobpult", "A test description.", "", "/preview",
                           og_image="/static/preview.svg")
@@ -181,8 +181,8 @@ class PublicPageTests(unittest.TestCase):
             self.assertEqual(self.get(f"/job/{self.ids[key]}")[0], 404, key)
         sitemap = self.get("/sitemap.xml")[1]
         self.assertIn(f"/job/{self.ids['dev']}-junior-software-developer", sitemap)
-        self.assertIn("https://129-151-219-49.sslip.io/privacy", sitemap)
-        self.assertIn("https://129-151-219-49.sslip.io/employers.html", sitemap)
+        self.assertIn("https://jobpult.duckdns.org/privacy", sitemap)
+        self.assertIn("https://jobpult.duckdns.org/employers.html", sitemap)
         self.assertNotIn("localhost", sitemap)
         self.assertNotIn("example.com", sitemap)
         ElementTree.fromstring(sitemap.encode("utf-8"))
@@ -233,7 +233,7 @@ class PublicPageTests(unittest.TestCase):
             self.assertEqual((status, headers["X-Robots-Tag"]), (200, "index, follow"), path)
             self.assertIn(f"<h1>{h1}</h1>", body)
             self.assertEqual(sorted(re.findall(r'<h3><a href="/job/[^"]+"[^>]*>([^<]+)</a>', body)), sorted(titles), path)
-            self.assertIn(f'rel="canonical" href="https://129-151-219-49.sslip.io{path}"', body)
+            self.assertIn(f'rel="canonical" href="https://jobpult.duckdns.org{path}"', body)
         self.assertEqual(self.get("/jobs/town/nowhere")[0], 404)
         self.assertEqual(self.get("/jobs/colour/blue")[0], 404)
         status, _, headers = self.get("/jobs/field/law/town/utsjoki")      # exists, but nothing open: not indexed
@@ -296,7 +296,7 @@ class PublicPageTests(unittest.TestCase):
             self.assertEqual(self.get("/jobs")[2]["X-Robots-Tag"], "noindex, nofollow")   # even with the switch on
             robots = self.get("/robots.txt")[1]
             self.assertIn("Disallow: /\n", robots)
-            self.assertIn("Sitemap: https://129-151-219-49.sslip.io/sitemap.xml", robots)
+            self.assertIn("Sitemap: https://jobpult.duckdns.org/sitemap.xml", robots)
 
     def test_until_indexing_is_switched_on_nothing_is_indexed(self):
         with patch.object(public.config, "PUBLIC_INDEXING", False):
@@ -307,7 +307,7 @@ class PublicPageTests(unittest.TestCase):
                     self.assertIn('<meta name="robots" content="noindex, nofollow">', body)
             robots = self.get("/robots.txt")[1]
             self.assertIn("Disallow: /\n", robots)
-            self.assertIn("Sitemap: https://129-151-219-49.sslip.io/sitemap.xml", robots)
+            self.assertIn("Sitemap: https://jobpult.duckdns.org/sitemap.xml", robots)
 
     def test_the_rest_of_the_site_stays_out_of_search_engines(self):
         _, _, headers = self.request("GET", "/api/state", include_headers=True)
@@ -324,7 +324,7 @@ class PublicPageTests(unittest.TestCase):
         self.assertIn("User-agent: LinkedInBot\n", robots)
         self.assertIn("Allow: /\n", robots)
         self.assertIn("Disallow: /api/", robots)
-        self.assertIn("Sitemap: https://129-151-219-49.sslip.io/sitemap.xml", robots)
+        self.assertIn("Sitemap: https://jobpult.duckdns.org/sitemap.xml", robots)
         self.assertNotIn("localhost", robots)
 
 

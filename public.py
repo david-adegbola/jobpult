@@ -42,7 +42,7 @@ from core import places as core_places
 PAGE_SIZE = 20
 EXCERPT_CHARS = 600
 PUBLIC_EXTRA_SOURCES = {"Employer", "Demo"}       # not in sources.json; Demo only exists in development data
-CANONICAL_ORIGIN = "https://129-151-219-49.sslip.io"
+CANONICAL_ORIGIN = "https://jobpult.duckdns.org"
 OG_IMAGE_PATH = "/static/brand/og-image.png"
 OG_IMAGE_WIDTH = 1200
 OG_IMAGE_HEIGHT = 630
