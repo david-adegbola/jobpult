@@ -36,6 +36,7 @@
 \RequirePackage{libertine}                 % Linux Libertine (text) and Biolinum (titles)
 \RequirePackage[a4paper,top=1.2cm,bottom=1.3cm,left=1.5cm,right=1.5cm,footskip=0.75cm]{geometry}
 \RequirePackage[dvipsnames]{xcolor}
+\RequirePackage{graphicx}
 \RequirePackage{tikz}
 \RequirePackage[nobottomtitles*]{titlesec}
 \RequirePackage{enumitem}
@@ -69,14 +70,32 @@
 \fancyfoot[C]{\cv@ifmultipage{\footnotesize\cv@page~\thepage~\cv@of~\pageref*{LastPage}}}
 \fancyfoot[R]{\cv@ifmultipage{\footnotesize\cv@footrole}}
 
+% Optional profile photo (off by default; set via \cvphoto{photo.jpg} in preamble)
+\newcommand{\cv@photo}{}
+\newcommand{\cvphoto}[1]{\renewcommand{\cv@photo}{#1}}
+
 % Header: the name in large small capitals, the target role under it, then a rule
 \newcommand{\cvname}[2]{%
   \gdef\cv@footname{#1}%
   \gdef\cv@footrole{#2}%
-  \begin{center}
-    {\Huge\scshape #1\par}
-    \ifx\relax#2\relax\else\vspace{2pt}{\large #2\par}\fi
-  \end{center}
+  \ifx\cv@photo\empty
+    \begin{center}
+      {\Huge\scshape #1\par}
+      \ifx\relax#2\relax\else\vspace{2pt}{\large #2\par}\fi
+    \end{center}
+  \else
+    \noindent\begin{minipage}[c]{2.6cm}
+      \begin{tikzpicture}
+        \clip (0,0) circle (1.2cm);
+        \node at (0,0) {\includegraphics[width=2.45cm,height=2.45cm,keepaspectratio]{\cv@photo}};
+        \draw[cvtagtext,line width=0.6pt] (0,0) circle (1.2cm);
+      \end{tikzpicture}
+    \end{minipage}\hfill
+    \begin{minipage}[c]{\dimexpr\textwidth-2.9cm\relax}
+      {\Huge\scshape #1\par}
+      \ifx\relax#2\relax\else\vspace{2pt}{\large #2\par}\fi
+    \end{minipage}\par\vspace{4pt}
+  \fi
   \vspace{-4pt}\nobreak{\color{cvrule}\hrule height 0.5pt}\nobreak\vspace{4pt}}
 
 % Rows with a label column (right-aligned small capitals) and the text beside it; rows break across pages

@@ -57,7 +57,25 @@ def _claims_learning_item(sentence, item):
     return bool(mentioned) and not LEARNING_WORDS.search(sentence)
 
 
-def verify(sentences, facts, learning=(), ad_blockers=()):
+def _claims_not_held_item(sentence, item):
+    item = (item or "").strip()
+    if not item:
+        return False
+    if item in core_blockers.PATTERNS:
+        return core_blockers.claims(item, sentence)
+    for label, pattern in core_blockers.PATTERNS.items():
+        if pattern.search(item):
+            if core_blockers.claims(label, sentence):
+                return True
+    words = key_words(item) or [w for w in tokens(item) if len(w) >= 3 and w not in STOPWORDS]
+    if not words:
+        return False
+    sentence_words = set(tokens(sentence))
+    mentioned = all(any(word_matches(sw, w) for sw in sentence_words) for w in words)
+    return bool(mentioned) and not core_blockers.NOT_HELD.search(sentence) and not LEARNING_WORDS.search(sentence)
+
+
+def verify(sentences, facts, learning=(), ad_blockers=(), not_held=()):
     by_id = {fact["id"]: fact for fact in facts}
     checked = []
     for sentence in sentences:
@@ -82,6 +100,9 @@ def verify(sentences, facts, learning=(), ad_blockers=()):
         for item in learning:
             if _claims_learning_item(text, item):
                 reasons.append(f"“{item}” is on your want-to-learn list, but the sentence presents it as a skill you have.")
+        for item in not_held:
+            if _claims_not_held_item(text, item):
+                reasons.append(f"“{item}” is on your not-held list, so the sentence must not claim you have it.")
         checked.append({"text": text, "fact_ids": ids,
                         "status": "unsupported" if reasons else "supported", "reasons": reasons})
     return checked

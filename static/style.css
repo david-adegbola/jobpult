@@ -1292,3 +1292,30 @@ h1, h2, h3, .setting-text strong, .field, legend, .empty-title { overflow-wrap: 
   .company-filters select, .company-filters .chip { width: 100%; }
   .company-card-controls, .company-status-select { width: 100%; }
 }
+
+/* ===== Master facts, CV aside tools, and unlisted employer CV share page ===== */
+.cv-master-card { margin-bottom: var(--space-4); }
+.cv-master-summary {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3);
+  cursor: pointer; font-weight: 600; color: var(--text-primary);
+}
+.cv-master-body { display: grid; gap: var(--space-4); margin-top: var(--space-3); }
+.cv-master-lede { margin: 0; }
+.cv-master-group { display: grid; gap: var(--space-3); }
+.cv-master-photo { display: grid; gap: var(--space-2); padding-top: var(--space-5); }
+.cv-master-photo h3, .cv-aside-card h3 { margin: 0; font-size: .9375rem; font-weight: 600; color: var(--text-primary); }
+.cv-aside-card { display: grid; gap: var(--space-2); margin-top: var(--space-3); padding: var(--space-3); }
+.cv-aside-card p { margin: 0; }
+.cv-share-url { word-break: break-all; }
+.cv-photo-toggle { display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; }
+.cv-share-page { max-width: 960px; margin: 0 auto; padding: var(--space-5) var(--space-4) var(--space-7); display: grid; gap: var(--space-4); }
+.cv-share-head { display: grid; gap: var(--space-2); }
+.cv-share-head h1 { margin: 0; }
+.cv-share-role { margin: 0; font-size: 1.125rem; color: var(--text-secondary); }
+.cv-share-contact { margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); color: var(--text-secondary); }
+.cv-share-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+.cv-share-frame {
+  width: 100%; min-height: 75vh; height: 82vh;
+  border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--bg-surface);
+}
+.cv-share-mobile-note { margin: 0; color: var(--text-secondary); font-size: .8125rem; }

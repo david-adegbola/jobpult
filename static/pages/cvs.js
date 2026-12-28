@@ -64,17 +64,24 @@ register({
     let cvs = [];
     let example = null;
     let editor = null;
+    let masterFacts = { full_name: "", email: "", phone: "", location: "", certifications: "", languages: "", not_held: [] };
+    let hasPhoto = false;
     let roles = { master: null, tailored: new Set() };
     const status = h("div", { role: "status" });
+    const masterStatus = h("div", { role: "status" });
+    const masterBox = h("div", { class: "cv-master-wrap" });
     const layout = h("div", { class: "cv-layout" });
-    main.append(status, layout);
+    main.append(status, masterBox, layout);
 
     async function refresh(selectId) {
       try {
-        const [cvList, exampleResult, prep] = await Promise.all([
-          api("/api/cvs"), api("/api/cvs/example"), api("/api/prepare").catch(() => null)]);
+        const [cvList, exampleResult, prep, factsRes] = await Promise.all([
+          api("/api/cvs"), api("/api/cvs/example"), api("/api/prepare").catch(() => null),
+          api("/api/account/master-facts").catch(() => null)]);
         cvs = cvList.cvs;
         example = exampleResult.cv;
+        if (factsRes?.master_facts) masterFacts = factsRes.master_facts;
+        hasPhoto = Boolean(factsRes?.has_photo);
         const untailored = new Set((prep?.cvs || cvs).map(c => c.id));
         roles = { master: prep?.master_cv_id ?? null, tailored: new Set(cvs.filter(c => !untailored.has(c.id)).map(c => c.id)) };
         editor = null;
@@ -86,10 +93,120 @@ register({
           const pick = cvs.find(c => c.id === selectId) || cvs.find(c => c.id === roles.master) || cvs[0];
           if (pick) editor = createEditorState(pick, "edit");
         }
+        drawMasterPanel();
         draw();
       } catch (err) {
         status.replaceChildren(message(err.message, true));
       }
+    }
+
+    function drawMasterPanel(openPanel = false) {
+      const mFields = {
+        full_name: h("input", { autocomplete: "name", value: masterFacts.full_name || "", maxlength: 200 }),
+        email: h("input", { type: "email", autocomplete: "email", value: masterFacts.email || "", maxlength: 200 }),
+        phone: h("input", { type: "tel", autocomplete: "tel", value: masterFacts.phone || "", maxlength: 100 }),
+        location: h("input", { autocomplete: "address-level2", value: masterFacts.location || "", maxlength: 200 }),
+        certifications: h("input", { value: masterFacts.certifications || "", maxlength: 1000 }),
+        languages: h("input", { value: masterFacts.languages || "", maxlength: 1000 }),
+        not_held: h("textarea", { rows: 2, placeholder: t("cv.master.notHeldPlaceholder"), value: (masterFacts.not_held || []).join("\n") }),
+      };
+      const filledCount = ["full_name", "email", "phone", "location", "certifications", "languages"]
+        .filter(k => (masterFacts[k] || "").trim()).length;
+      const notHeldCount = (masterFacts.not_held || []).length;
+      const collectFacts = () => ({
+        full_name: mFields.full_name.value.trim(),
+        email: mFields.email.value.trim(),
+        phone: mFields.phone.value.trim(),
+        location: mFields.location.value.trim(),
+        certifications: mFields.certifications.value.trim(),
+        languages: mFields.languages.value.trim(),
+        not_held: mFields.not_held.value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean),
+      });
+      const photoInput = h("input", {
+        type: "file",
+        class: "visually-hidden",
+        accept: "image/jpeg,image/png,.jpg,.jpeg,.png",
+        onchange: async () => {
+          const [file] = photoInput.files || [];
+          photoInput.value = "";
+          if (!file) return;
+          if (file.size > 2 * 1024 * 1024) {
+            masterStatus.replaceChildren(message(t("errors.cv.photo_size"), true));
+            return;
+          }
+          try {
+            const data_base64 = await readFileAsBase64(file);
+            await api("/api/account/photo", { method: "POST", body: { data_base64 } });
+            hasPhoto = true;
+            masterStatus.replaceChildren(message(t("cv.photo.saved")));
+            drawMasterPanel(true);
+            draw();
+          } catch (err) { masterStatus.replaceChildren(message(err.message, true)); }
+        },
+      });
+      const wasOpen = openPanel || Boolean(masterBox.querySelector("details")?.open);
+      masterBox.replaceChildren(
+        h("details", { class: "card cv-master-card", open: wasOpen || null },
+          h("summary", { class: "cv-master-summary" },
+            h("span", null, t("cv.master.toggle")),
+            h("span", { class: "tag" }, t("cv.master.summaryBadge", { filled: filledCount, notHeld: notHeldCount }))),
+          h("div", { class: "cv-master-body" },
+            h("p", { class: "muted small cv-master-lede" }, t("cv.master.lede")),
+            masterStatus,
+            h("div", { class: "cv-master-group" },
+              h("div", { class: "cv-grid" },
+                h("label", { class: "field" }, t("cv.field.full_name"), mFields.full_name),
+                h("label", { class: "field" }, t("cv.field.email"), mFields.email),
+                h("label", { class: "field" }, t("cv.field.phone"), mFields.phone),
+                h("label", { class: "field" }, t("cv.field.location"), mFields.location),
+                h("label", { class: "field" }, t("cv.field.certifications"), mFields.certifications),
+                h("label", { class: "field" }, t("cv.field.languages"), mFields.languages)),
+              h("label", { class: "field" }, t("cv.master.notHeld"), mFields.not_held),
+              h("div", { class: "row" },
+                h("button", {
+                  type: "button",
+                  class: "small",
+                  onclick: async () => {
+                    try {
+                      const res = await api("/api/account/master-facts", { method: "POST", body: collectFacts() });
+                      masterFacts = res.master_facts;
+                      masterStatus.replaceChildren(message(t("cv.master.saved")));
+                      drawMasterPanel(true);
+                    } catch (err) { masterStatus.replaceChildren(message(err.message, true)); }
+                  },
+                }, t("cv.master.save")),
+                h("button", {
+                  type: "button",
+                  class: "secondary small",
+                  onclick: async () => {
+                    try {
+                      const res = await api("/api/cvs/sync-facts", { method: "POST", body: collectFacts() });
+                      masterFacts = res.master_facts;
+                      masterStatus.replaceChildren(message(res.updated ? t("cv.master.synced", { count: res.updated }) : t("cv.master.syncedNone")));
+                      await refresh(editor?.id);
+                    } catch (err) { masterStatus.replaceChildren(message(err.message, true)); }
+                  },
+                }, t("cv.master.sync")))),
+            h("section", { class: "cv-master-photo" },
+              h("h3", null, t("cv.photo.title")),
+              h("p", { class: "muted small" }, t("cv.photo.help"), " ", hasPhoto ? t("cv.photo.hasPhoto") : t("cv.photo.none")),
+              photoInput,
+              h("div", { class: "row" },
+                h("button", { type: "button", class: "secondary small", onclick: () => photoInput.click() }, t("cv.photo.upload")),
+                hasPhoto ? h("button", {
+                  type: "button",
+                  class: "secondary danger small",
+                  onclick: async () => {
+                    if (!window.confirm(t("cv.photo.removeConfirm"))) return;
+                    try {
+                      await api("/api/account/photo/delete", { method: "POST", body: {} });
+                      hasPhoto = false;
+                      masterStatus.replaceChildren(message(t("cv.photo.removed")));
+                      drawMasterPanel(true);
+                      draw();
+                    } catch (err) { masterStatus.replaceChildren(message(err.message, true)); }
+                  },
+                }, t("cv.photo.remove")) : "")))));
     }
 
     // Leaving an editor with unsaved changes asks first
@@ -336,6 +453,7 @@ register({
           title: t("cv.previewPdf.help") }, t("cv.previewPdf")),
         h("a", { class: "btn secondary", href: `/api/cvs/${current.id}/formatted.pdf?download=1`,
           title: t("cv.downloadPdf.help") }, t("cv.downloadPdf")),
+        current.pair_id ? h("a", { class: "btn secondary", href: `/api/cvs/${current.id}/combined.pdf?download=1` }, t("cv.pair.download")) : "",
         h("a", { class: "btn secondary", href: `/api/cvs/${current.id}/formatted.docx` }, t("cv.downloadDocx")),
         h("button", { type: "button", class: "secondary", "data-focus": `cv-copy:${current.id}`, onclick: () => leave(() => {
           editor = createEditorState({ ...current, id: undefined, title: `${current.title} ${t("cv.copySuffix")}` }, "copy"); draw();
@@ -350,9 +468,134 @@ register({
           } catch (err) { status.replaceChildren(message(err.message, true)); }
         } }, t("common.delete")));
 
+      const asideExtras = [];
+      if (current.mode === "edit") {
+        // 1. One-page layout check
+        const layoutResult = h("p", { class: "muted small", role: "status" });
+        const layoutBtn = h("button", {
+          type: "button",
+          class: "secondary small",
+          onclick: async () => {
+            layoutBtn.disabled = true;
+            layoutResult.textContent = t("cv.layout.checking");
+            try {
+              const info = await api(`/api/cvs/${current.id}/layout-check`, { fresh: true });
+              const notes = [];
+              if (info.pages > 1) notes.push(t("cv.layout.pages", { pages: info.pages }));
+              if (info.overfull_boxes > 0) notes.push(t("cv.layout.overfull", { count: info.overfull_boxes }));
+              layoutResult.textContent = notes.length ? notes.join(" ") : t("cv.layout.ok");
+            } catch (err) { layoutResult.replaceChildren(message(err.message, true)); }
+            finally { layoutBtn.disabled = false; }
+          },
+        }, t("cv.layout.check"));
+        asideExtras.push(h("section", { class: "card cv-aside-card" }, layoutBtn, layoutResult));
+
+        // 2. Bilingual pairing for combined PDF
+        const otherLang = current.language === "fi" ? "en" : "fi";
+        const otherLangLabel = langName(otherLang);
+        const candidates = cvs.filter(c => c.id !== current.id && c.language === otherLang);
+        if (candidates.length) {
+          const pairSelect = h("select", null,
+            h("option", { value: "", selected: !current.pair_id }, t("cv.pair.none")),
+            ...candidates.map(c => h("option", { value: String(c.id), selected: current.pair_id === c.id }, c.title)));
+          const orderSelect = h("select", null,
+            h("option", { value: "fi-first", selected: current.language_order !== "en-first" }, t("cv.pair.fiFirst")),
+            h("option", { value: "en-first", selected: current.language_order === "en-first" }, t("cv.pair.enFirst")));
+          asideExtras.push(h("section", { class: "card cv-aside-card" },
+            h("h3", null, t("cv.pair.title")),
+            h("p", { class: "muted small" }, t("cv.pair.help")),
+            h("label", { class: "field" }, t("cv.pair.select", { language: otherLangLabel }), pairSelect),
+            h("label", { class: "field" }, t("cv.pair.order"), orderSelect),
+            h("div", { class: "row" },
+              h("button", {
+                type: "button",
+                class: "secondary small",
+                onclick: async () => {
+                  try {
+                    const pair_id = pairSelect.value ? Number(pairSelect.value) : null;
+                    const language_order = pair_id ? orderSelect.value : "single";
+                    await api(`/api/cvs/${current.id}/pair`, { method: "POST", body: { pair_id, language_order } });
+                    status.replaceChildren(message(t("cv.pair.saved")));
+                    await refresh(current.id);
+                  } catch (err) { status.replaceChildren(message(err.message, true)); }
+                },
+              }, t("cv.pair.save")))));
+        } else {
+          asideExtras.push(h("section", { class: "card cv-aside-card" },
+            h("h3", null, t("cv.pair.title")),
+            h("p", { class: "muted small" }, t("cv.pair.noTwin", { language: otherLangLabel })),
+            h("div", { class: "row" },
+              h("button", {
+                type: "button",
+                class: "secondary small",
+                onclick: () => leave(() => {
+                  editor = createEditorState({
+                    ...current,
+                    id: undefined,
+                    language: otherLang,
+                    title: `${current.title} (${otherLang.toUpperCase()})`.slice(0, 100),
+                  }, "copy");
+                  draw();
+                }),
+              }, t("cv.pair.createTwin", { language: otherLangLabel })))));
+        }
+
+        // 3. Unlisted employer share link
+        const shareUrl = current.share_token ? `${window.location.origin}/r/${current.share_token}` : "";
+        asideExtras.push(h("section", { class: "card cv-aside-card" },
+          h("h3", null, t("cv.share.title")),
+          h("p", { class: "muted small" }, t("cv.share.help")),
+          shareUrl ? h("p", { class: "small cv-share-url" },
+            h("a", { href: `/r/${current.share_token}`, target: "_blank", rel: "noopener" }, shareUrl)) : "",
+          h("div", { class: "row" },
+            shareUrl ? h("button", {
+              type: "button",
+              class: "secondary small",
+              onclick: async () => {
+                await navigator.clipboard?.writeText(shareUrl).catch(() => {});
+                status.replaceChildren(message(t("cv.share.copied")));
+              },
+            }, t("cv.share.copy")) : "",
+            shareUrl ? h("a", { class: "btn secondary small", href: `/r/${current.share_token}`, target: "_blank", rel: "noopener" }, t("cv.share.open")) : "",
+            h("button", {
+              type: "button",
+              class: shareUrl ? "secondary danger small" : "secondary small",
+              onclick: async () => {
+                if (shareUrl && !window.confirm(t("cv.share.disableConfirm"))) return;
+                try {
+                  const res = await api(`/api/cvs/${current.id}/share`, { method: "POST", body: { enabled: !shareUrl } });
+                  status.replaceChildren(message(res.enabled ? t("cv.share.enabled") : t("cv.share.disabled")));
+                  await refresh(current.id);
+                } catch (err) { status.replaceChildren(message(err.message, true)); }
+              },
+            }, shareUrl ? t("cv.share.disable") : t("cv.share.enable")))));
+
+        // 4. Optional per-CV photo toggle (when user has uploaded a photo)
+        if (hasPhoto) {
+          const photoCheck = h("input", {
+            type: "checkbox",
+            checked: Boolean(current.show_photo),
+            onchange: async () => {
+              try {
+                await api(`/api/cvs/${current.id}/photo`, { method: "POST", body: { show_photo: photoCheck.checked } });
+                current.show_photo = photoCheck.checked;
+                status.replaceChildren(message(t("cv.photo.toggleSaved")));
+              } catch (err) {
+                photoCheck.checked = !photoCheck.checked;
+                status.replaceChildren(message(err.message, true));
+              }
+            },
+          });
+          asideExtras.push(h("section", { class: "card cv-aside-card" },
+            h("label", { class: "cv-photo-toggle" },
+              photoCheck, h("span", { class: "small" }, t("cv.photo.showOnCv")))));
+        }
+      }
+
       layout.replaceChildren(versionsList(), form,
         h("aside", { class: "cv-preview" }, h("p", { class: "overline" }, t("cv.preview")), preview,
-          h("p", { class: "muted small" }, current.mode === "edit" ? t("cv.preview.edit") : t("cv.preview.new"))));
+          h("p", { class: "muted small" }, current.mode === "edit" ? t("cv.preview.edit") : t("cv.preview.new")),
+          ...asideExtras));
     }
 
     function createEditorState(cv, mode) {

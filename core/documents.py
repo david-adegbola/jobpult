@@ -191,7 +191,7 @@ def _sentences(value):
 
 
 def prepare(job, cv_content, profile=None, recipient=None, language="en", finnish_level="none",
-            settings=None, call=None, use_ai=True, today=None):
+            settings=None, call=None, use_ai=True, today=None, not_held=()):
     """Raises ValueError for unusable input and core.llm.LLMError when a live call fails."""
     if language not in LANGUAGES:
         raise ValueError("Choose English (en) or Finnish (fi).")
@@ -207,11 +207,13 @@ def prepare(job, cv_content, profile=None, recipient=None, language="en", finnis
     if not extracted["facts"]:
         raise ValueError("This CV is empty. Add your experience and skills first.")
     learning = extracted["learning"]
+    not_held_items = [str(x).strip() for x in (not_held or ()) if str(x).strip()]
+    not_held_for_prompt = list(dict.fromkeys(list(learning) + not_held_items))
     missing = core_fit.missing_requirements(ad_text, extracted["facts"])
     settings = settings or llm.settings_from_env()
     if settings.live and use_ai:
         reply = (call or llm.call_json)(PROMPT_FILE.read_text(encoding="utf-8"),
-                                        user_message(job, ad_text, facts, learning, missing, language),
+                                        user_message(job, ad_text, facts, not_held_for_prompt, missing, language),
                                         SCHEMA, settings, max_tokens=6000)
         raw = reply["data"] if isinstance(reply.get("data"), dict) else {}
         method, model, notice = "llm", reply.get("model", settings.model), ""
@@ -222,7 +224,7 @@ def prepare(job, cv_content, profile=None, recipient=None, language="en", finnis
                   if not settings.live else
                   "Without AI, Jobpult copies facts from your CV into the letter. Rewrite them in your own words, "
                   "or turn on “AI with your CV” under Account.")
-    check = lambda sentences: verify.verify(sentences, facts, learning, missing)
+    check = lambda sentences: verify.verify(sentences, facts, learning, missing, not_held=not_held_items)
 
     # The tailored CV: a new summary (two paragraphs) and the ad's skills first
     summary = [check(_sentences(p)) for p in (raw.get("cv_summary") or [])[:2] if isinstance(p, list)]

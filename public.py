@@ -757,6 +757,51 @@ Recruiters' names and phone numbers in them are never shown on the public pages.
                        body, "/privacy", robots), robots
 
 
+def employer_cv_page(token):
+    """Unlisted, noindex employer page for one shared CV (or bilingual FI+EN pair).
+    Shows only the member's name, target role, contact details, download buttons, and embedded PDF —
+    never other CVs, jobs, or account details."""
+    cv, twin = db.get_cv_by_share_token(token)
+    if not cv:
+        return not_found()
+    en_cv = next((c for c in (cv, twin) if c and c.get("language") == "en"), cv)
+    content = en_cv.get("content") or {}
+    name = (content.get("full_name") or "").strip() or "CV"
+    role = (content.get("target_role") or en_cv.get("title") or "").strip()
+    contact_bits = []
+    if (content.get("location") or "").strip():
+        contact_bits.append(f'<span>{escape(content["location"].strip())}</span>')
+    phone = (content.get("phone") or "").strip()
+    if phone:
+        contact_bits.append(f'<a href="tel:{escape(re.sub(r"[^+0-9]", "", phone))}">{escape(phone)}</a>')
+    email = (content.get("email") or "").strip()
+    if email:
+        contact_bits.append(f'<a href="mailto:{escape(email)}">{escape(email)}</a>')
+    contact_html = "".join(contact_bits)
+    pdf_url = f"/r/{escape(token)}/cv.pdf"
+    buttons = [f'<a class="btn" href="{pdf_url}?download=1">Download CV (PDF)</a>']
+    if email:
+        buttons.append(f'<a class="btn secondary" href="mailto:{escape(email)}">Email {escape(name.split()[0])}</a>')
+    if twin and cv.get("language_order") in ("fi-first", "en-first"):
+        langs = ("fi", "en") if cv.get("language_order") == "fi-first" else ("en", "fi")
+        labels = {"fi": "Finnish PDF", "en": "English PDF"}
+        for code in langs:
+            buttons.append(f'<a class="btn secondary" href="{pdf_url}?lang={code}&amp;download=1">{labels[code]}</a>')
+    title = f"{name} — {role} · CV" if role else f"{name} · CV"
+    body = f"""<article class="cv-share-page">
+  <header class="cv-share-head">
+    <h1>{escape(name)}</h1>
+    {f'<p class="cv-share-role">{escape(role)}</p>' if role else ''}
+    {f'<p class="cv-share-contact">{contact_html}</p>' if contact_html else ''}
+    <div class="cv-share-actions">{"".join(buttons)}</div>
+  </header>
+  <iframe class="cv-share-frame" src="{pdf_url}" title="{escape(title)}"></iframe>
+  <p class="cv-share-mobile-note">On mobile, use <a href="{pdf_url}?download=1">Download CV (PDF)</a> to view every page.</p>
+</article>"""
+    robots = "noindex, nofollow"
+    return 200, layout(title, f"CV for {name}", body, f"/r/{token}", robots), robots
+
+
 # ---------------------------------------------------------------- crawlers
 
 def sitemap_urls():

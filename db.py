@@ -4,6 +4,7 @@ import difflib
 import hashlib
 import json
 import re
+import secrets
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
 
@@ -515,6 +516,21 @@ def _migration_9_saved_companies(conn):
     """)
 
 
+def _migration_10_cv_sharing_and_pairs(conn):
+    """Bilingual CV pairing (FI <-> EN combined PDFs), unlisted employer share links, and optional photo toggle."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(cvs)")}
+    additions = {
+        "pair_id": "INTEGER REFERENCES cvs(id) ON DELETE SET NULL",
+        "language_order": "TEXT NOT NULL DEFAULT 'single'",
+        "share_token": "TEXT NOT NULL DEFAULT ''",
+        "show_photo": "INTEGER NOT NULL DEFAULT 0",
+    }
+    for column, definition in additions.items():
+        if column not in columns:
+            conn.execute(f"ALTER TABLE cvs ADD COLUMN {column} {definition}")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS cvs_share_token ON cvs (share_token) WHERE share_token != ''")
+
+
 MIGRATIONS = [
     (1, "career fields stored per job", _migration_1_job_fields),
     (2, "job details read from the ad", _migration_2_job_details),
@@ -525,6 +541,7 @@ MIGRATIONS = [
     (7, "interface language and theme per member", _migration_7_display_preferences),
     (8, "CV repository sync, revisions and job CV recommendations", _migration_8_cv_repo_studio),
     (9, "saved companies for proactive job searching", _migration_9_saved_companies),
+    (10, "bilingual CV pairs, unlisted employer links and photo flag", _migration_10_cv_sharing_and_pairs),
 ]
 
 COMPANY_STATUSES = ("Interested", "Monitoring", "Ready to Apply", "Applied")
@@ -1082,8 +1099,9 @@ def delete_user(user_id):
                     "UPDATE jobs SET user_id=1 WHERE user_id=?",              # shared ads stay for others
                     "DELETE FROM users WHERE id=?"):       # cascades: sessions, cvs, cv_imports, news state, feedback
             conn.execute(sql, (user_id,))
-    import cv_pdf               # and every CV PDF stored for the account
+    import cv_pdf               # and every CV PDF (and optional photo) stored for the account
     cv_pdf.remove_cached(user_id)
+    cv_pdf.remove_photo(user_id)
 
 
 def update_user_preferences(user_id, preferences):
@@ -1096,17 +1114,33 @@ def update_user_preferences(user_id, preferences):
             raise KeyError(user_id)
 
 
+CV_LANGUAGE_ORDERS = ("single", "fi-first", "en-first")
+MASTER_SYNC_FIELDS = ("full_name", "email", "phone", "location", "certifications", "languages")
+
+
+def _cv_row(row):
+    item = dict(row)
+    item["content"] = json.loads(item.pop("content_json"))
+    item["pair_id"] = item.get("pair_id")
+    item["language_order"] = item.get("language_order") or "single"
+    item["share_token"] = item.get("share_token") or ""
+    item["show_photo"] = bool(item.get("show_photo"))
+    return item
+
+
 def list_cvs(user_id):
     with connect() as conn:
         rows = conn.execute(
             "SELECT * FROM cvs WHERE user_id=? ORDER BY updated_at DESC, id DESC", (user_id,),
         ).fetchall()
-        result = []
-        for row in rows:
-            item = dict(row)
-            item["content"] = json.loads(item.pop("content_json"))
-            item["versions"] = {item["language"]: item["id"]}     # each CV is its own language version
-            result.append(item)
+        result = [_cv_row(row) for row in rows]
+        by_id = {item["id"]: item for item in result}
+        for item in result:
+            versions = {item["language"]: item["id"]}
+            twin = by_id.get(item["pair_id"]) if item.get("pair_id") else None
+            if twin and twin["language"] != item["language"]:
+                versions[twin["language"]] = twin["id"]
+            item["versions"] = versions
         return result
 
 
@@ -1115,9 +1149,133 @@ def get_cv(cv_id, user_id):
         row = conn.execute("SELECT * FROM cvs WHERE id=? AND user_id=?", (cv_id, user_id)).fetchone()
         if not row:
             return None
-        item = dict(row)
-        item["content"] = json.loads(item.pop("content_json"))
+        item = _cv_row(row)
+        versions = {item["language"]: item["id"]}
+        if item.get("pair_id"):
+            twin = conn.execute("SELECT id, language FROM cvs WHERE id=? AND user_id=?",
+                                (item["pair_id"], user_id)).fetchone()
+            if twin and twin["language"] != item["language"]:
+                versions[twin["language"]] = twin["id"]
+        item["versions"] = versions
         return item
+
+
+def sync_master_facts_to_cvs(user_id, facts):
+    """Apply non-empty canonical facts across all of a member's CVs. Returns how many CVs changed."""
+    updates = {k: str(facts[k]).strip() for k in MASTER_SYNC_FIELDS if k in facts and str(facts[k] or "").strip()}
+    if not updates:
+        return 0
+    changed_ids = []
+    timestamp = now()
+    with connect() as conn:
+        rows = conn.execute("SELECT id, content_json FROM cvs WHERE user_id=?", (user_id,)).fetchall()
+        for row in rows:
+            content = json.loads(row["content_json"] or "{}")
+            modified = False
+            for key, value in updates.items():
+                if content.get(key, "") != value:
+                    content[key] = value
+                    modified = True
+            if modified:
+                conn.execute("UPDATE cvs SET content_json=?, updated_at=? WHERE id=? AND user_id=?",
+                             (json.dumps(content, ensure_ascii=False), timestamp, row["id"], user_id))
+                changed_ids.append(row["id"])
+    if changed_ids:
+        import cv_pdf
+        for cid in changed_ids:
+            cv_pdf.remove_cached(user_id, cid)
+    return len(changed_ids)
+
+
+def set_cv_pair(user_id, cv_id, pair_id, language_order=None):
+    """Pair two opposite-language CVs for bilingual combined PDFs, or unpair when pair_id is None."""
+    if language_order is not None and language_order not in CV_LANGUAGE_ORDERS:
+        raise ValueError("Choose single, fi-first or en-first.")
+    with connect() as conn:
+        cv = conn.execute("SELECT id, language, pair_id, language_order FROM cvs WHERE id=? AND user_id=?",
+                          (cv_id, user_id)).fetchone()
+        if not cv:
+            raise KeyError(cv_id)
+        if pair_id is None:
+            old_pair = cv["pair_id"]
+            conn.execute("UPDATE cvs SET pair_id=NULL, language_order='single' WHERE id=? AND user_id=?",
+                         (cv_id, user_id))
+            if old_pair:
+                conn.execute("UPDATE cvs SET pair_id=NULL, language_order='single' WHERE id=? AND user_id=? AND pair_id=?",
+                             (old_pair, user_id, cv_id))
+            return get_cv(cv_id, user_id)
+        if pair_id == cv_id:
+            raise ValueError("Choose a different CV in the other language.")
+        twin = conn.execute("SELECT id, language, pair_id FROM cvs WHERE id=? AND user_id=?",
+                            (pair_id, user_id)).fetchone()
+        if not twin:
+            raise KeyError(pair_id)
+        if twin["language"] == cv["language"]:
+            raise ValueError("Choose a CV in the other language to pair with this one.")
+        order = language_order if language_order in ("fi-first", "en-first") else (
+            cv["language_order"] if cv["language_order"] in ("fi-first", "en-first") else "fi-first"
+        )
+        # Detach any previous pairings on either CV
+        if cv["pair_id"] and cv["pair_id"] != pair_id:
+            conn.execute("UPDATE cvs SET pair_id=NULL, language_order='single' WHERE id=? AND user_id=?",
+                         (cv["pair_id"], user_id))
+        if twin["pair_id"] and twin["pair_id"] != cv_id:
+            conn.execute("UPDATE cvs SET pair_id=NULL, language_order='single' WHERE id=? AND user_id=?",
+                         (twin["pair_id"], user_id))
+        conn.execute("UPDATE cvs SET pair_id=?, language_order=? WHERE id=? AND user_id=?",
+                     (pair_id, order, cv_id, user_id))
+        conn.execute("UPDATE cvs SET pair_id=?, language_order=? WHERE id=? AND user_id=?",
+                     (cv_id, order, pair_id, user_id))
+    return get_cv(cv_id, user_id)
+
+
+def set_cv_share(user_id, cv_id, enabled):
+    """Enable (generating an unguessable token if needed) or revoke a CV's unlisted employer share link."""
+    with connect() as conn:
+        row = conn.execute("SELECT id, share_token FROM cvs WHERE id=? AND user_id=?",
+                           (cv_id, user_id)).fetchone()
+        if not row:
+            raise KeyError(cv_id)
+        if enabled:
+            token = row["share_token"] or secrets.token_urlsafe(18)
+            conn.execute("UPDATE cvs SET share_token=? WHERE id=? AND user_id=?", (token, cv_id, user_id))
+            return token
+        conn.execute("UPDATE cvs SET share_token='' WHERE id=? AND user_id=?", (cv_id, user_id))
+        return ""
+
+
+def get_cv_by_share_token(token):
+    """Return (cv, paired_cv) for a valid unlisted share token, or (None, None)."""
+    token = (token or "").strip()
+    if not token:
+        return None, None
+    with connect() as conn:
+        row = conn.execute(
+            """SELECT c.* FROM cvs c JOIN users u ON u.id = c.user_id
+               WHERE c.share_token=? AND u.is_active=1""",
+            (token,),
+        ).fetchone()
+        if not row:
+            return None, None
+        cv = _cv_row(row)
+        twin = None
+        if cv.get("pair_id"):
+            twin_row = conn.execute("SELECT * FROM cvs WHERE id=? AND user_id=?",
+                                    (cv["pair_id"], cv["user_id"])).fetchone()
+            if twin_row and twin_row["language"] != cv["language"]:
+                twin = _cv_row(twin_row)
+        return cv, twin
+
+
+def set_cv_photo_flag(user_id, cv_id, show_photo):
+    with connect() as conn:
+        res = conn.execute("UPDATE cvs SET show_photo=?, updated_at=? WHERE id=? AND user_id=?",
+                           (1 if show_photo else 0, now(), cv_id, user_id))
+        if not res.rowcount:
+            raise KeyError(cv_id)
+    import cv_pdf
+    cv_pdf.remove_cached(user_id, cv_id)
+    return bool(show_photo)
 
 
 def save_cv(user_id, title, language, content, cv_id=None):

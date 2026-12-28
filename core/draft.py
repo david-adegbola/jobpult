@@ -84,7 +84,7 @@ def mock_sentences(ad_text, question, facts, word_limit):
     return chosen
 
 
-def draft_answer(ad_text, question, cv_content, word_limit=150, language="en", settings=None, call=None):
+def draft_answer(ad_text, question, cv_content, word_limit=150, language="en", settings=None, call=None, not_held=()):
     """Raises ValueError for bad input and core.llm.LLMError when a live call fails."""
     question = (question or "").strip()
     ad_text = ad_text or ""
@@ -101,11 +101,13 @@ def draft_answer(ad_text, question, cv_content, word_limit=150, language="en", s
     facts, learning = extracted["facts"], extracted["learning"]
     if not facts:
         raise ValueError("This CV has no content to draft from yet.")
+    not_held_items = [str(x).strip() for x in (not_held or ()) if str(x).strip()]
+    not_held_for_prompt = list(dict.fromkeys(list(learning) + not_held_items))
     missing = ad_blockers(ad_text, facts)
     if settings.live:
         call = call or llm.call_json
         reply = call(PROMPT_FILE.read_text(encoding="utf-8"),
-                     user_message(ad_text, question, facts, learning, missing, word_limit, language),
+                     user_message(ad_text, question, facts, not_held_for_prompt, missing, word_limit, language),
                      SCHEMA, settings, max_tokens=4096)
         raw = reply["data"].get("sentences") if isinstance(reply.get("data"), dict) else None
         sentences = [s for s in (raw or []) if isinstance(s, dict)]
@@ -114,7 +116,7 @@ def draft_answer(ad_text, question, cv_content, word_limit=150, language="en", s
         sentences = mock_sentences(ad_text, question, facts, word_limit)
         method, model = "mock", ""
         notice = f"{llm.MOCK_LABEL} Mock mode copies CV facts; it doesn't write an answer."
-    checked = verify.verify(sentences, facts, learning, missing)
+    checked = verify.verify(sentences, facts, learning, missing, not_held=not_held_items)
     count = verify.word_count(checked)
     return {"sentences": checked, "word_count": count, "word_limit": word_limit, "over_limit": count > word_limit,
             "unsupported": sum(1 for s in checked if s["status"] == "unsupported"), "ad_blockers": missing,

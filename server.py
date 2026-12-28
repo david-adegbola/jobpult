@@ -549,6 +549,178 @@ def api_build_user_cv(h, m):
     )
 
 
+@route("GET", r"/api/cvs/(\d+)/combined\.pdf")
+def api_build_combined_cv(h, m):
+    cv_id = int(m.group(1))
+    user_id = h.user["id"]
+    cv = db.get_cv(cv_id, user_id)
+    if not cv:
+        return h.error(404, "CV not found.")
+    twin = db.get_cv(cv["pair_id"], user_id) if cv.get("pair_id") else None
+    try:
+        pdf, filename = cv_pdf.build_combined(cv, twin, user_id)
+    except FileNotFoundError:
+        return h.error(
+            503, "Formatted PDF building is not available on this server. Install the Jobpult LaTeX packages and try again.",
+        )
+    except ValueError as error:
+        return h.error(400, str(error))
+    except cv_pdf.PdfBuildError as error:
+        return h.error(422, str(error))
+    disposition = "attachment" if "download=1" in (urlparse(h.path).query or "") else "inline"
+    return (
+        pdf, "application/pdf",
+        {"Content-Disposition": f'{disposition}; filename="{filename}"',
+         "Cache-Control": "private, no-store"},
+    )
+
+
+@route("GET", r"/api/cvs/(\d+)/layout-check")
+def api_cv_layout_check(h, m):
+    cv_id = int(m.group(1))
+    user_id = h.user["id"]
+    cv = db.get_cv(cv_id, user_id)
+    if not cv:
+        return h.error(404, "CV not found.")
+    try:
+        _, info = cv_pdf.build_with_info(cv, user_id)
+    except FileNotFoundError:
+        return h.error(
+            503, "Formatted PDF building is not available on this server. Install the Jobpult LaTeX packages and try again.",
+        )
+    except ValueError as error:
+        return h.error(400, str(error))
+    except cv_pdf.PdfBuildError as error:
+        return h.error(422, str(error))
+    return info
+
+
+@route("POST", r"/api/cvs/(\d+)/pair")
+def api_pair_cv(h, m):
+    cv_id = int(m.group(1))
+    body = h.json()
+    if not isinstance(body, dict):
+        return h.error(400, BODY_ERROR)
+    pair_id = body.get("pair_id")
+    if pair_id is not None and (not isinstance(pair_id, int) or isinstance(pair_id, bool)):
+        return h.error(400, "Choose one of your own CVs.")
+    language_order = body.get("language_order")
+    try:
+        updated = db.set_cv_pair(h.user["id"], cv_id, pair_id, language_order=language_order)
+    except KeyError:
+        return h.error(404, "CV not found.")
+    except ValueError as error:
+        return h.error(400, str(error))
+    return {"cv": updated}
+
+
+@route("POST", r"/api/cvs/(\d+)/share")
+def api_share_cv(h, m):
+    cv_id = int(m.group(1))
+    body = h.json()
+    if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
+        return h.error(400, "Choose on or off.")
+    try:
+        token = db.set_cv_share(h.user["id"], cv_id, body["enabled"])
+    except KeyError:
+        return h.error(404, "CV not found.")
+    return {"enabled": bool(token), "token": token, "url": f"/r/{token}" if token else ""}
+
+
+@route("POST", r"/api/cvs/(\d+)/photo")
+def api_cv_photo_flag(h, m):
+    cv_id = int(m.group(1))
+    body = h.json()
+    if not isinstance(body, dict) or not isinstance(body.get("show_photo"), bool):
+        return h.error(400, "Choose on or off.")
+    try:
+        shown = db.set_cv_photo_flag(h.user["id"], cv_id, body["show_photo"])
+    except KeyError:
+        return h.error(404, "CV not found.")
+    return {"show_photo": shown}
+
+
+def _clean_master_facts(raw):
+    if not isinstance(raw, dict):
+        raise ValueError("Master facts must be text (and at most 50 not-held items).")
+    out = {}
+    for key in db.MASTER_SYNC_FIELDS:
+        val = raw.get(key, "")
+        if val is None:
+            val = ""
+        if not isinstance(val, str) or len(val) > 2000:
+            raise ValueError("Master facts must be text (and at most 50 not-held items).")
+        out[key] = val.strip()
+    not_held_raw = raw.get("not_held", [])
+    if isinstance(not_held_raw, str):
+        not_held_raw = [line.strip() for line in re.split(r"[\n,]+", not_held_raw) if line.strip()]
+    if not isinstance(not_held_raw, list) or len(not_held_raw) > 50 or not all(
+            isinstance(x, str) and len(x.strip()) <= 120 for x in not_held_raw):
+        raise ValueError("Master facts must be text (and at most 50 not-held items).")
+    out["not_held"] = list(dict.fromkeys(x.strip() for x in not_held_raw if x.strip()))
+    return out
+
+
+def _user_master_facts(user):
+    saved = (user_preferences(user).get("master_facts") or {})
+    out = {k: saved.get(k, "") for k in db.MASTER_SYNC_FIELDS}
+    out["not_held"] = list(saved.get("not_held") or [])
+    return out
+
+
+@route("GET", "/api/account/master-facts")
+def api_get_master_facts(h, m):
+    return {"master_facts": _user_master_facts(h.user), "has_photo": cv_pdf.has_photo(h.user["id"])}
+
+
+@route("POST", "/api/account/master-facts")
+def api_save_master_facts(h, m):
+    try:
+        cleaned = _clean_master_facts(h.json())
+    except ValueError as error:
+        return h.error(400, str(error))
+    preferences = {**user_preferences(h.user), "master_facts": cleaned}
+    db.update_user_preferences(h.user["id"], preferences)
+    return {"master_facts": cleaned}
+
+
+@route("POST", "/api/cvs/sync-facts")
+def api_sync_master_facts(h, m):
+    body = h.json()
+    facts = _user_master_facts(h.user)
+    if isinstance(body, dict) and any(k in body for k in db.MASTER_SYNC_FIELDS):
+        try:
+            facts = _clean_master_facts({**facts, **body})
+        except ValueError as error:
+            return h.error(400, str(error))
+        preferences = {**user_preferences(h.user), "master_facts": facts}
+        db.update_user_preferences(h.user["id"], preferences)
+    updated = db.sync_master_facts_to_cvs(h.user["id"], facts)
+    return {"ok": True, "updated": updated, "master_facts": facts}
+
+
+@route("POST", "/api/account/photo")
+def api_upload_photo(h, m):
+    body = h.json()
+    if not isinstance(body, dict) or not isinstance(body.get("data_base64"), str) or not body["data_base64"].strip():
+        return h.error(400, "Upload a JPEG or PNG photo (up to 2 MB).")
+    try:
+        raw = base64.b64decode(body["data_base64"], validate=True)
+    except (ValueError, TypeError):
+        return h.error(400, "Could not read this photo. Upload a valid JPEG or PNG image.")
+    try:
+        cv_pdf.save_photo(h.user["id"], raw)
+    except ValueError as error:
+        return h.error(400, str(error))
+    return {"ok": True, "has_photo": True}
+
+
+@route("POST", "/api/account/photo/delete")
+def api_delete_photo(h, m):
+    cv_pdf.remove_photo(h.user["id"])
+    return {"ok": True, "has_photo": False}
+
+
 @route("GET", r"/api/cvs/(\d+)/formatted\.docx")
 def api_build_user_cv_docx(h, m):
     cv = db.get_cv(int(m.group(1)), h.user["id"])
@@ -601,6 +773,13 @@ def api_create_cv(h, m):
     except ValueError as error:
         return h.error(400, str(error))
     cv_id = db.save_cv(h.user["id"], title, language, content)
+    # Auto-seed shared master facts on the member's first CV so they never type contact details twice
+    prefs = user_preferences(h.user)
+    if not prefs.get("master_facts"):
+        seeded = {k: content.get(k, "") for k in db.MASTER_SYNC_FIELDS}
+        seeded["not_held"] = []
+        if any(seeded[k] for k in db.MASTER_SYNC_FIELDS):
+            db.update_user_preferences(h.user["id"], {**prefs, "master_facts": seeded})
     return {"id": cv_id}
 
 
@@ -1389,7 +1568,8 @@ def api_draft(h, m):
         return h.error(403, "AI drafting sends facts from your CV to an AI service, so it is off until you turn it "
                             "on under Account → AI with your CV.")
     try:
-        result = draft.draft_answer(ad_text, question, cv["content"], word_limit, language, settings)
+        not_held = _user_master_facts(h.user).get("not_held") or []
+        result = draft.draft_answer(ad_text, question, cv["content"], word_limit, language, settings, not_held=not_held)
     except ValueError as error:
         return h.error(400, str(error))
     except llm.LLMError as error:
@@ -1598,8 +1778,9 @@ def _run_documents_task(user_id, payload):
         if existing and existing["edited"] and not payload.get("replace_edited"):
             continue
         try:
+            not_held = _user_master_facts(user).get("not_held") or []
             result = documents.prepare(job, cv["content"], plan["profile"], payload["recipient"], language,
-                                       plan["level"], plan["settings"], use_ai=plan["use_ai"])
+                                       plan["level"], plan["settings"], use_ai=plan["use_ai"], not_held=not_held)
         except ValueError as error:
             raise tasks.TaskError(str(error)) from error
         except llm.LLMError as error:
@@ -2678,6 +2859,43 @@ def page_public_job(h, m):
     return _public_html(h, *public.job_page(int(m.group(1))))
 
 
+@route("GET", r"/r/([A-Za-z0-9_-]{12,64})")
+def page_shared_cv(h, m):
+    status, html_text, robots = public.employer_cv_page(m.group(1))
+    return (status, html_text.encode("utf-8"), "text/html; charset=utf-8",
+            {"X-Robots-Tag": robots, "Cache-Control": "no-store"})
+
+
+@route("GET", r"/r/([A-Za-z0-9_-]{12,64})/cv\.pdf")
+def page_shared_cv_pdf(h, m):
+    from urllib.parse import parse_qs
+    cv, twin = db.get_cv_by_share_token(m.group(1))
+    if not cv:
+        return (404, b"Not found", "text/plain; charset=utf-8", {"X-Robots-Tag": "noindex, nofollow", "Cache-Control": "no-store"})
+    query = parse_qs(urlparse(h.path).query)
+    lang = (query.get("lang") or [""])[0]
+    disposition = "attachment" if (query.get("download") or [""])[0] == "1" else "inline"
+    try:
+        if lang in ("fi", "en"):
+            target = next((c for c in (cv, twin) if c and c.get("language") == lang), None)
+            if not target:
+                return (404, b"Not found", "text/plain; charset=utf-8", {"X-Robots-Tag": "noindex, nofollow", "Cache-Control": "no-store"})
+            pdf = cv_pdf.build(target, target["user_id"])
+            filename = cv_pdf.combined_download_name(target, lang_suffix=True)
+        else:
+            pdf, filename = cv_pdf.build_combined(cv, twin, cv["user_id"])
+    except FileNotFoundError:
+        return h.error(503, "Formatted PDF building is not available on this server. Install the Jobpult LaTeX packages and try again.")
+    except (ValueError, cv_pdf.PdfBuildError) as error:
+        return h.error(422, str(error))
+    return (
+        pdf, "application/pdf",
+        {"Content-Disposition": f'{disposition}; filename="{filename}"',
+         "X-Robots-Tag": "noindex, nofollow",
+         "Cache-Control": "no-store"},
+    )
+
+
 @route("GET", "/privacy")
 def page_privacy(h, m):
     return _public_html(h, *public.privacy_page())
@@ -2737,7 +2955,7 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if method == "POST" and origin and urlparse(origin).netloc != self.headers.get("Host"):
             return self.send(403, {"error": "Cross-site request refused."})
-        max_body = 8_000_000 if path == "/api/cvs/parse" else 1_000_000
+        max_body = 8_000_000 if path == "/api/cvs/parse" else (4_000_000 if path == "/api/account/photo" else 1_000_000)
         if method == "POST" and int(self.headers.get("Content-Length") or 0) > max_body:
             return self.send(413, {"error": "Request body is too large."})
         self.user = None

@@ -13,10 +13,12 @@ English or Finnish, and the PDF keeps real, copyable text (Unicode maps for ever
 """
 
 import hashlib
+import json
 import os
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import tempfile
 import threading
@@ -24,7 +26,7 @@ import unicodedata
 from pathlib import Path
 
 import config
-from cv_latex import _experience_blocks, _paragraphs, _rows  # the CV text format Jobpult already uses
+from cv_latex import _experience_blocks, _paragraphs, _rows, download_name as clean_download_name  # the CV text format Jobpult already uses
 
 TEMPLATE_DIR = Path(__file__).resolve().parent / "cv-templates" / "default"
 STYLE_FILE = TEMPLATE_DIR / "jobdesk-cv.sty"
@@ -204,7 +206,7 @@ def _references(value):
     return _paragraph_block(value)
 
 
-def render_tex(cv):
+def render_tex(cv, photo_filename=None):
     content = cv.get("content") or {}
     language = cv.get("language")
     if language not in HEADINGS:
@@ -217,8 +219,10 @@ def render_tex(cv):
     role = (content.get("target_role") or "").strip()
     lines = [r"\documentclass[11pt,a4paper]{article}",
              rf"\usepackage[{language}]{{jobdesk-cv}}",
-             rf"\hypersetup{{pdftitle={{{tex(name)} CV}},pdfauthor={{{tex(name)}}}}}",
-             r"\begin{document}", rf"\cvname{{{tex(name)}}}{{{tex(role)}}}"]
+             rf"\hypersetup{{pdftitle={{{tex(name)} CV}},pdfauthor={{{tex(name)}}}}}"]
+    if photo_filename and re.fullmatch(r"photo\.(?:jpg|png)", photo_filename):
+        lines.append(rf"\cvphoto{{{photo_filename}}}")
+    lines += [r"\begin{document}", rf"\cvname{{{tex(name)}}}{{{tex(role)}}}"]
 
     contact = []
     for field in ("location", "phone"):
@@ -310,7 +314,143 @@ def build_letter(letter, pdflatex=None):
     return compile_pdf(render_letter_tex(letter), pdflatex)
 
 
+# ---------------------------------------------------------------- profile photos (EXIF-stripped, off by default)
+
+MAX_PHOTO_BYTES = 2 * 1024 * 1024
+_PNG_SIG = b"\x89PNG\r\n\x1a\n"
+_PNG_STRIP_CHUNKS = {b"eXIf", b"tEXt", b"iTXt", b"zTXt", b"tIME", b"pHYs"}
+
+
+def strip_image_metadata(raw):
+    """Validate a JPEG or PNG image and strip EXIF/GPS/text metadata using stdlib only.
+    Returns (cleaned_bytes, extension) where extension is 'jpg' or 'png'."""
+    if not isinstance(raw, (bytes, bytearray)) or not raw:
+        raise ValueError("Upload a JPEG or PNG photo (up to 2 MB).")
+    if len(raw) > MAX_PHOTO_BYTES:
+        raise ValueError("Photo is too large. Upload a JPEG or PNG up to 2 MB.")
+    data = bytes(raw)
+    if data.startswith(b"\xff\xd8"):
+        # Strip APP1..APP15 (EXIF, XMP, IPTC, ICC) and COM segments; keep APP0 (JFIF) and image data
+        out = bytearray(b"\xff\xd8")
+        i = 2
+        n = len(data)
+        while i < n:
+            if data[i] != 0xFF:
+                raise ValueError("Could not read this photo. Upload a valid JPEG or PNG image.")
+            while i < n and data[i] == 0xFF:
+                i += 1
+            if i >= n:
+                break
+            marker = data[i]
+            i += 1
+            if marker == 0xD9:  # EOI
+                out.extend(b"\xff\xd9")
+                break
+            if marker == 0xDA:  # SOS: rest of stream is entropy-coded scan until EOI
+                out.extend(b"\xff\xda")
+                out.extend(data[i:])
+                break
+            if marker == 0x01 or 0xD0 <= marker <= 0xD7:  # standalone markers
+                out.extend(bytes([0xFF, marker]))
+                continue
+            if i + 2 > n:
+                raise ValueError("Could not read this photo. Upload a valid JPEG or PNG image.")
+            seg_len = struct.unpack(">H", data[i:i + 2])[0]
+            if seg_len < 2 or i + seg_len > n:
+                raise ValueError("Could not read this photo. Upload a valid JPEG or PNG image.")
+            if not (0xE1 <= marker <= 0xEF or marker == 0xFE):
+                out.extend(bytes([0xFF, marker]))
+                out.extend(data[i:i + seg_len])
+            i += seg_len
+        return bytes(out), "jpg"
+    if data.startswith(_PNG_SIG):
+        out = bytearray(_PNG_SIG)
+        i = len(_PNG_SIG)
+        n = len(data)
+        saw_ihdr = saw_iend = False
+        while i + 12 <= n:
+            length = struct.unpack(">I", data[i:i + 4])[0]
+            ctype = data[i + 4:i + 8]
+            end = i + 12 + length
+            if end > n:
+                raise ValueError("Could not read this photo. Upload a valid JPEG or PNG image.")
+            if ctype == b"IHDR":
+                saw_ihdr = True
+            if ctype not in _PNG_STRIP_CHUNKS:
+                out.extend(data[i:end])
+            i = end
+            if ctype == b"IEND":
+                saw_iend = True
+                break
+        if not (saw_ihdr and saw_iend):
+            raise ValueError("Could not read this photo. Upload a valid JPEG or PNG image.")
+        return bytes(out), "png"
+    raise ValueError("Only JPEG and PNG photos are supported.")
+
+
+def _photo_dir():
+    import db
+    return Path(db.DATA_DIR) / "cv-photos"
+
+
+def photo_path(user_id):
+    folder = _photo_dir()
+    for ext in ("jpg", "png"):
+        candidate = folder / f"{int(user_id)}.{ext}"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def has_photo(user_id):
+    return photo_path(user_id) is not None
+
+
+def save_photo(user_id, raw):
+    cleaned, ext = strip_image_metadata(raw)
+    folder = _photo_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    os.chmod(folder, 0o700)
+    remove_photo(user_id)
+    target = folder / f"{int(user_id)}.{ext}"
+    tmp = target.with_suffix(".tmp")
+    tmp.write_bytes(cleaned)
+    os.chmod(tmp, 0o600)
+    tmp.replace(target)
+    remove_cached(user_id)
+    return target
+
+
+def remove_photo(user_id):
+    folder = _photo_dir()
+    removed = False
+    for ext in ("jpg", "png"):
+        p = folder / f"{int(user_id)}.{ext}"
+        if p.exists():
+            p.unlink(missing_ok=True)
+            removed = True
+    if removed:
+        remove_cached(user_id)
+    return removed
+
+
 # ---------------------------------------------------------------- compiling
+
+_PAGE_RE = re.compile(r"Output written on cv\.pdf \((\d+) page")
+_OVERFULL_RE = re.compile(r"Overfull \\[hv]box[^\n]*")
+
+
+def _parse_latex_log(log_text):
+    pages_match = _PAGE_RE.search(log_text or "")
+    pages = int(pages_match.group(1)) if pages_match else 1
+    overfull = _OVERFULL_RE.findall(log_text or "")
+    warnings = []
+    if pages > 1:
+        warnings.append(f"This CV is {pages} pages long (target is 1 page).")
+    if overfull:
+        warnings.append(f"{len(overfull)} line(s) overflow the margin (Overfull box).")
+    return {"pages": pages, "overfull_boxes": len(overfull), "warnings": warnings}
+
 
 def _limits():
     """Runs in the child before pdflatex starts: its own process group, and hard resource limits."""
@@ -325,7 +465,7 @@ def _limits():
             pass
 
 
-def compile_pdf(tex_source, pdflatex=None):
+def compile_pdf_with_info(tex_source, pdflatex=None, photo_file=None):
     executable = pdflatex or shutil.which("pdflatex")
     if not executable:
         raise FileNotFoundError("pdflatex is not installed.")
@@ -333,9 +473,14 @@ def compile_pdf(tex_source, pdflatex=None):
         workdir = Path(directory)
         (workdir / "cv.tex").write_text(tex_source, encoding="utf-8")
         shutil.copyfile(STYLE_FILE, workdir / "jobdesk-cv.sty")
+        if photo_file and Path(photo_file).is_file():
+            ext = Path(photo_file).suffix.lower().lstrip(".")
+            if ext in ("jpg", "png"):
+                shutil.copyfile(photo_file, workdir / f"photo.{ext}")
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(workdir), "TEXMFOUTPUT": str(workdir),
                "TEXMFVAR": str(workdir / "texmf-var"), "openin_any": "p", "openout_any": "p", "shell_escape": "f",
                "LANG": "C.UTF-8"}
+        last_output = ""
         for _ in range(2):          # twice: the page count in the footer comes from the first run
             try:
                 process = subprocess.Popen(
@@ -345,17 +490,63 @@ def compile_pdf(tex_source, pdflatex=None):
             except OSError as error:
                 raise PdfBuildError("The LaTeX compiler could not be started.") from error
             try:
-                process.communicate(timeout=COMPILE_SECONDS)
+                out_bytes, _ = process.communicate(timeout=COMPILE_SECONDS)
             except subprocess.TimeoutExpired as error:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.communicate()
                 raise PdfBuildError("Building the CV took too long. Shorten it and try again.") from error
+            last_output = (out_bytes or b"").decode("utf-8", errors="replace")
             if process.returncode:
                 raise PdfBuildError("The CV could not be built. Check for very long words or unusual characters.")
         pdf = (workdir / "cv.pdf").read_bytes() if (workdir / "cv.pdf").exists() else b""
         if not pdf.startswith(b"%PDF-"):
             raise PdfBuildError("LaTeX finished without a PDF.")
-        return pdf
+        log_text = (workdir / "cv.log").read_text(encoding="utf-8", errors="replace") if (workdir / "cv.log").exists() else last_output
+        return pdf, _parse_latex_log(log_text)
+
+
+def compile_pdf(tex_source, pdflatex=None, photo_file=None):
+    pdf, _ = compile_pdf_with_info(tex_source, pdflatex=pdflatex, photo_file=photo_file)
+    return pdf
+
+
+def merge_pdfs(pdfs, pdfunite=None):
+    """Combine multiple PDFs (e.g. FI + EN) into one submission PDF using poppler's pdfunite."""
+    pdfs = [p for p in pdfs if p]
+    if not pdfs:
+        raise PdfBuildError("LaTeX finished without a PDF.")
+    if len(pdfs) == 1:
+        return pdfs[0]
+    executable = pdfunite or shutil.which("pdfunite")
+    if not executable:
+        raise FileNotFoundError("pdfunite is not installed.")
+    with _compile_lock, tempfile.TemporaryDirectory(prefix="jobpult-merge-") as directory:
+        workdir = Path(directory)
+        inputs = []
+        for idx, data in enumerate(pdfs):
+            path = workdir / f"part-{idx}.pdf"
+            path.write_bytes(data)
+            inputs.append(str(path))
+        output = workdir / "combined.pdf"
+        try:
+            process = subprocess.Popen(
+                [executable, *inputs, str(output)],
+                cwd=workdir, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                preexec_fn=_limits)
+        except OSError as error:
+            raise PdfBuildError("The PDF combiner could not be started.") from error
+        try:
+            process.communicate(timeout=COMPILE_SECONDS)
+        except subprocess.TimeoutExpired as error:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise PdfBuildError("Combining the PDFs took too long.") from error
+        if process.returncode or not output.exists():
+            raise PdfBuildError("The combined PDF could not be built.")
+        merged = output.read_bytes()
+        if not merged.startswith(b"%PDF-"):
+            raise PdfBuildError("The combined PDF could not be built.")
+        return merged
 
 
 # ---------------------------------------------------------------- cache
@@ -365,28 +556,85 @@ def _cache_dir(user_id):
     return Path(db.DATA_DIR) / "cv-pdfs" / str(int(user_id))
 
 
-def cache_key(tex_source):
+def cache_key(tex_source, photo_file=None):
     style = STYLE_FILE.read_bytes()
-    return hashlib.sha256(tex_source.encode("utf-8") + b"\0" + style).hexdigest()[:24]
+    photo_bytes = Path(photo_file).read_bytes() if (photo_file and Path(photo_file).is_file()) else b""
+    return hashlib.sha256(tex_source.encode("utf-8") + b"\0" + style + b"\0" + photo_bytes).hexdigest()[:24]
+
+
+def build_with_info(cv, user_id, pdflatex=None):
+    """The CV's PDF and layout diagnostics, cached until the CV, style, or photo changes."""
+    pfile = photo_path(user_id) if cv.get("show_photo") else None
+    pname = f"photo.{pfile.suffix.lower().lstrip('.')}" if pfile else None
+    source = render_tex(cv, photo_filename=pname)
+    folder = _cache_dir(user_id)
+    key = cache_key(source, photo_file=pfile)
+    path = folder / f"{int(cv['id'])}-{key}.pdf"
+    meta_path = path.with_suffix(".json")
+    if path.exists() and meta_path.exists():
+        try:
+            return path.read_bytes(), json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    pdf, info = compile_pdf_with_info(source, pdflatex=pdflatex, photo_file=pfile)
+    folder.mkdir(parents=True, exist_ok=True)
+    os.chmod(folder, 0o700)
+    for old in folder.glob(f"{int(cv['id'])}-*"):
+        old.unlink(missing_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_bytes(pdf)
+    os.chmod(temporary, 0o600)
+    temporary.replace(path)
+    meta_tmp = meta_path.with_suffix(".json.tmp")
+    meta_tmp.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+    os.chmod(meta_tmp, 0o600)
+    meta_tmp.replace(meta_path)
+    return pdf, info
 
 
 def build(cv, user_id, pdflatex=None):
-    """The CV's PDF, compiled only when the CV (or the layout) changed since the last time."""
-    source = render_tex(cv)
+    """The CV's PDF, compiled only when the CV (or the layout/photo) changed since the last time."""
+    pfile = photo_path(user_id) if cv.get("show_photo") else None
+    pname = f"photo.{pfile.suffix.lower().lstrip('.')}" if pfile else None
+    source = render_tex(cv, photo_filename=pname)
     folder = _cache_dir(user_id)
-    path = folder / f"{int(cv['id'])}-{cache_key(source)}.pdf"
+    key = cache_key(source, photo_file=pfile)
+    path = folder / f"{int(cv['id'])}-{key}.pdf"
     if path.exists():
         return path.read_bytes()
-    pdf = compile_pdf(source, pdflatex)
+    pdf = compile_pdf(source, pdflatex) if pfile is None else compile_pdf_with_info(source, pdflatex=pdflatex, photo_file=pfile)[0]
     folder.mkdir(parents=True, exist_ok=True)
     os.chmod(folder, 0o700)
-    for old in folder.glob(f"{int(cv['id'])}-*.pdf"):
+    for old in folder.glob(f"{int(cv['id'])}-*"):
         old.unlink(missing_ok=True)
     temporary = path.with_suffix(".tmp")
     temporary.write_bytes(pdf)
     os.chmod(temporary, 0o600)
     temporary.replace(path)
     return pdf
+
+
+def combined_download_name(cv, lang_suffix=False):
+    """Clean ATS-friendly filename for combined/role exports: 'Aino-Makela-CV-Analyst.pdf'."""
+    content = cv.get("content") or {}
+    name = content.get("full_name") or "CV"
+    role = content.get("target_role") or cv.get("title") or ""
+    parts = [name, "CV"] + ([role] if role else []) + ([cv["language"].upper()] if lang_suffix and cv.get("language") else [])
+    return clean_download_name(*parts)
+
+
+def build_combined(cv, twin_cv, user_id, language_order=None, pdflatex=None, pdfunite=None):
+    """Build a combined bilingual PDF (main language first) or single-language PDF if unpaired.
+    Returns (pdf_bytes, filename)."""
+    order = language_order or cv.get("language_order") or "single"
+    ordered = [cv]
+    if twin_cv and twin_cv.get("language") != cv.get("language") and order in ("fi-first", "en-first"):
+        first_lang = "fi" if order == "fi-first" else "en"
+        ordered = [cv, twin_cv] if cv.get("language") == first_lang else [twin_cv, cv]
+    pdfs = [build(item, user_id, pdflatex=pdflatex) for item in ordered]
+    combined = merge_pdfs(pdfs, pdfunite=pdfunite) if len(pdfs) > 1 else pdfs[0]
+    en_cv = next((c for c in ordered if c.get("language") == "en"), ordered[0])
+    return combined, combined_download_name(en_cv)
 
 
 def cached_files(user_id):
@@ -399,7 +647,7 @@ def remove_cached(user_id, cv_id=None):
     if not folder.exists():
         return 0
     removed = 0
-    for path in folder.glob(f"{int(cv_id)}-*.pdf" if cv_id is not None else "*"):
+    for path in folder.glob(f"{int(cv_id)}-*" if cv_id is not None else "*"):
         path.unlink(missing_ok=True)
         removed += 1
     if cv_id is None:
