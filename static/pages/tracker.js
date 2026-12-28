@@ -331,7 +331,7 @@ register({
           input("date_applied", t("tracker.form.applied"), "date"),
           h("label", { class: "field" }, t("tracker.form.cv"), f.cv_role = h("select", null, h("option", { value: "" }, "—"),
             state.roles.map(r => h("option", { value: r.slug, selected: r.slug === a.cv_role }, r.title)))),
-          input("employer_link", t("tracker.form.link"), "url"), input("contact", t("tracker.form.contact")),
+          input("contact", t("tracker.form.contact")),
           h("label", { class: "field" }, t("tracker.form.notes"), f.notes = h("textarea", { rows: 4 }, a.notes || "")),
           h("div", { class: "row" }, h("button", { type: "submit" }, t("common.save")), feedback)));
       drawer.hidden = false;
