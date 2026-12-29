@@ -1,6 +1,6 @@
 """Calendar export (.ics) of upcoming application deadlines and interviews, for Apple/Google Calendar."""
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import messages
 
@@ -23,9 +23,12 @@ def _fold(line):
 
 
 def _event(uid, day, summary, description="", url=""):
-    d = date.fromisoformat(day)
+    try:
+        d = date.fromisoformat((day or "").strip()[:10])
+    except ValueError:
+        return []
     lines = ["BEGIN:VEVENT", f"UID:{uid}@jobdesk.local",
-             f"DTSTAMP:{datetime.utcnow().strftime('%Y%m%dT%H%M%SZ')}",
+             f"DTSTAMP:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}",
              f"DTSTART;VALUE=DATE:{d:%Y%m%d}", f"DTEND;VALUE=DATE:{d + timedelta(days=1):%Y%m%d}",
              f"SUMMARY:{_esc(summary)}"]
     if description:

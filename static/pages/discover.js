@@ -189,7 +189,7 @@ async function renderDiscover(main, query) {
   }
 
   const savedCompanies = new Set();
-  api("/api/companies").then(r => {
+  const savedCompaniesReady = api("/api/companies").then(r => {
     for (const c of (r.companies || [])) savedCompanies.add((c.name || "").trim().toLowerCase());
   }).catch(() => {});
 
@@ -334,6 +334,7 @@ async function renderDiscover(main, query) {
     h("div", { class: "row chip-row discover-toggles", role: "group", "aria-label": t("discover.quick") }, ...toggleButtons, clearQuick),
     more, saved, h("div", { class: "row discover-count" }, count, saveBtn), savedFeedback,
     translation.element, results);
+  await savedCompaniesReady;
   await load();
 }
 

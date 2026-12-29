@@ -106,6 +106,7 @@ function dates(data) {
   if (!items.length) return h("p", { class: "dash-empty" }, t("dash.dates.none"));
   return h("ol", { class: "dash-dates" }, items.slice(0, 5).map(i => {
     const d = parseDay(i.date);
+    if (!d) return "";
     return h("li", { class: `dash-date ${i.kind}` },
       h("span", { class: "dash-tile", "aria-hidden": "true" }, h("span", null, monthShort(d)), h("strong", null, String(d.getDate()).padStart(2, "0"))),
       h("span", null, h("strong", null, i.what), h("span", { class: "muted" }, `${longDate(d)}${i.note ? ` · ${i.note}` : ""}`)));

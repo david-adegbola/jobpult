@@ -77,6 +77,10 @@ STYLES_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 """
 
 
+def _xml_text(value):
+    return escape(re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(value or "")))
+
+
 def _p(text, *, bold=False, italic=False, size=21, color="16140F", align="", space_before=0, space_after=80,
        border_bottom=False, indent_left=0):
     ppr = []
@@ -92,7 +96,7 @@ def _p(text, *, bold=False, italic=False, size=21, color="16140F", align="", spa
         rpr.append("<w:b/>")
     if italic:
         rpr.append("<w:i/>")
-    safe = escape(str(text or ""))
+    safe = _xml_text(text)
     return (
         f'<w:p><w:pPr>{"".join(ppr)}</w:pPr>'
         f'<w:r><w:rPr>{"".join(rpr)}</w:rPr><w:t xml:space="preserve">{safe}</w:t></w:r></w:p>'
@@ -103,9 +107,9 @@ def _labeled_row(label, value):
     return (
         '<w:p><w:pPr><w:spacing w:before="20" w:after="60" w:line="264" w:lineRule="auto"/></w:pPr>'
         f'<w:r><w:rPr><w:b/><w:sz w:val="20"/><w:color w:val="16140F"/></w:rPr>'
-        f'<w:t xml:space="preserve">{escape(label)}: </w:t></w:r>'
+        f'<w:t xml:space="preserve">{_xml_text(label)}: </w:t></w:r>'
         f'<w:r><w:rPr><w:sz w:val="20"/><w:color w:val="16140F"/></w:rPr>'
-        f'<w:t xml:space="preserve">{escape(value)}</w:t></w:r></w:p>'
+        f'<w:t xml:space="preserve">{_xml_text(value)}</w:t></w:r></w:p>'
     )
 
 
@@ -172,7 +176,7 @@ def build_cv_docx(cv):
         if blocks:
             add_heading(h[key])
             for block in blocks:
-                lines = [line for line in block if not line.lower().startswith("tags:")]
+                lines = [line for line in block if not re.match(r"^(?:tags|tagit)\s*:", line, re.I)]
                 if not lines:
                     continue
                 body.append(_p(lines[0], bold=True, size=21, space_before=80, space_after=40))

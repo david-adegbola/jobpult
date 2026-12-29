@@ -359,7 +359,10 @@ register({
       if (e.shiftKey && document.activeElement === items[0]) { e.preventDefault(); items.at(-1).focus(); }
       else if (!e.shiftKey && document.activeElement === items.at(-1)) { e.preventDefault(); items[0].focus(); }
     });
-    const outside = e => { if (openMenu && !openMenu.menu.contains(e.target) && e.target !== openMenu.button) closeMenu(); };
+    const outside = e => {
+      if (!board.isConnected) { document.removeEventListener("click", outside); return; }
+      if (openMenu && !openMenu.menu.contains(e.target) && e.target !== openMenu.button) closeMenu();
+    };
     document.addEventListener("click", outside);
 
     // ---- drawing

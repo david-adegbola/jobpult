@@ -36,7 +36,6 @@ def register(kind, handler):
 def submit(user_id, kind, key, payload):
     task_id, new = db.enqueue_task(user_id, kind, key, payload)
     start_worker()
-    _wake.set()
     return task_id, new
 
 

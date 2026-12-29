@@ -44,8 +44,8 @@ register({
     // ---- Add Company form (proactive bookmarking even with zero open vacancies)
     const addFeedback = h("div", { "aria-live": "polite" });
     const nameIn = h("input", { name: "name", required: true, maxlength: 160, placeholder: t("companies.add.namePlaceholder") });
-    const websiteIn = h("input", { name: "website_url", type: "url", maxlength: 2000, placeholder: "https://company.fi" });
-    const careersIn = h("input", { name: "careers_url", type: "url", maxlength: 2000, placeholder: "https://company.fi/careers" });
+    const websiteIn = h("input", { name: "website_url", type: "text", inputmode: "url", maxlength: 2000, placeholder: "https://company.fi" });
+    const careersIn = h("input", { name: "careers_url", type: "text", inputmode: "url", maxlength: 2000, placeholder: "https://company.fi/careers" });
     const statusIn = h("select", { name: "status" },
       ...STATUSES.map(s => h("option", { value: s }, t(statusKey(s)))));
     const roleIn = h("input", { name: "target_role", maxlength: 160, placeholder: t("companies.add.rolePlaceholder") });
@@ -162,8 +162,8 @@ register({
 
       // Inline edit drawer
       const eName = h("input", { value: c.name, required: true, maxlength: 160 });
-      const eCareers = h("input", { type: "url", value: c.careers_url || "", maxlength: 2000, placeholder: "https://company.fi/careers" });
-      const eWebsite = h("input", { type: "url", value: c.website_url || "", maxlength: 2000, placeholder: "https://company.fi" });
+      const eCareers = h("input", { type: "text", inputmode: "url", value: c.careers_url || "", maxlength: 2000, placeholder: "https://company.fi/careers" });
+      const eWebsite = h("input", { type: "text", inputmode: "url", value: c.website_url || "", maxlength: 2000, placeholder: "https://company.fi" });
       const eRole = h("input", { value: c.target_role || "", maxlength: 160 });
       const eDate = h("input", { type: "date", value: c.reminder_date || "" });
       const eRemNote = h("input", { value: c.reminder_note || "", maxlength: 300 });

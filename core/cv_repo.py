@@ -319,17 +319,16 @@ def is_cv_file(path):
     return False
 
 
-def sync_repository(user_id, repo, branch="main", token="", fetcher=None):
+def sync_repository(user_id, repo, branch="main", token="", fetcher=None, store=None):
     """Read and index all CVs and supporting docs (facts.json, CV-RULES.md) from a GitHub repo.
     Never modifies the remote repository. Returns a summary dict."""
-    import db
-
     repo, branch = validate_repo(repo, branch)
     fetch = fetcher or _default_fetch_json
     try:
         tree_data = fetch(f"https://api.github.com/repos/{repo}/git/trees/{branch}?recursive=1", token)
     except RepoSyncError as err:
-        db.update_cv_repo_sync(user_id, error=str(err))
+        if store is not None:
+            store.update_cv_repo_sync(user_id, error=str(err))
         raise
 
     commit_sha = str(tree_data.get("sha") or "")
@@ -366,16 +365,20 @@ def sync_repository(user_id, repo, branch="main", token="", fetcher=None):
                 parsed = parse_json_cv(raw, path)
             else:
                 parsed = parse_markdown_cv(raw, path)
-            _cv_id, changed = db.upsert_synced_cv(
-                user_id, path, parsed["title"], parsed["language"], parsed["content"], commit_sha=commit_sha,
-            )
+            if store is not None:
+                _cv_id, changed = store.upsert_synced_cv(
+                    user_id, path, parsed["title"], parsed["language"], parsed["content"], commit_sha=commit_sha,
+                )
+            else:
+                changed = False
             indexed += 1
             if changed:
                 updated += 1
         except Exception as err:
             skipped.append({"path": path, "error": str(err)[:160]})
 
-    db.update_cv_repo_sync(user_id, commit_sha=commit_sha, error="", supporting=supporting)
+    if store is not None:
+        store.update_cv_repo_sync(user_id, commit_sha=commit_sha, error="", supporting=supporting)
     return {
         "repo": repo,
         "branch": branch,

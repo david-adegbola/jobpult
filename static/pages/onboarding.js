@@ -336,7 +336,7 @@ register({
         type: "text",
         value: cvDraft.role,
         placeholder: t("ob.cv.rolePlaceholder"),
-        maxlength: 120,
+        maxlength: 100,
         oninput: e => { cvDraft.role = e.target.value; },
       });
       const skillsInput = h("input", {

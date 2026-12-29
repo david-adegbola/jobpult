@@ -1203,29 +1203,29 @@ def set_cv_pair(user_id, cv_id, pair_id, language_order=None):
             if old_pair:
                 conn.execute("UPDATE cvs SET pair_id=NULL, language_order='single' WHERE id=? AND user_id=? AND pair_id=?",
                              (old_pair, user_id, cv_id))
-            return get_cv(cv_id, user_id)
-        if pair_id == cv_id:
-            raise ValueError("Choose a different CV in the other language.")
-        twin = conn.execute("SELECT id, language, pair_id FROM cvs WHERE id=? AND user_id=?",
-                            (pair_id, user_id)).fetchone()
-        if not twin:
-            raise KeyError(pair_id)
-        if twin["language"] == cv["language"]:
-            raise ValueError("Choose a CV in the other language to pair with this one.")
-        order = language_order if language_order in ("fi-first", "en-first") else (
-            cv["language_order"] if cv["language_order"] in ("fi-first", "en-first") else "fi-first"
-        )
-        # Detach any previous pairings on either CV
-        if cv["pair_id"] and cv["pair_id"] != pair_id:
-            conn.execute("UPDATE cvs SET pair_id=NULL, language_order='single' WHERE id=? AND user_id=?",
-                         (cv["pair_id"], user_id))
-        if twin["pair_id"] and twin["pair_id"] != cv_id:
-            conn.execute("UPDATE cvs SET pair_id=NULL, language_order='single' WHERE id=? AND user_id=?",
-                         (twin["pair_id"], user_id))
-        conn.execute("UPDATE cvs SET pair_id=?, language_order=? WHERE id=? AND user_id=?",
-                     (pair_id, order, cv_id, user_id))
-        conn.execute("UPDATE cvs SET pair_id=?, language_order=? WHERE id=? AND user_id=?",
-                     (cv_id, order, pair_id, user_id))
+        else:
+            if pair_id == cv_id:
+                raise ValueError("Choose a different CV in the other language.")
+            twin = conn.execute("SELECT id, language, pair_id FROM cvs WHERE id=? AND user_id=?",
+                                (pair_id, user_id)).fetchone()
+            if not twin:
+                raise KeyError(pair_id)
+            if twin["language"] == cv["language"]:
+                raise ValueError("Choose a CV in the other language to pair with this one.")
+            order = language_order if language_order in ("fi-first", "en-first") else (
+                cv["language_order"] if cv["language_order"] in ("fi-first", "en-first") else "fi-first"
+            )
+            # Detach any previous pairings on either CV
+            if cv["pair_id"] and cv["pair_id"] != pair_id:
+                conn.execute("UPDATE cvs SET pair_id=NULL, language_order='single' WHERE id=? AND user_id=?",
+                             (cv["pair_id"], user_id))
+            if twin["pair_id"] and twin["pair_id"] != cv_id:
+                conn.execute("UPDATE cvs SET pair_id=NULL, language_order='single' WHERE id=? AND user_id=?",
+                             (twin["pair_id"], user_id))
+            conn.execute("UPDATE cvs SET pair_id=?, language_order=? WHERE id=? AND user_id=?",
+                         (pair_id, order, cv_id, user_id))
+            conn.execute("UPDATE cvs SET pair_id=?, language_order=? WHERE id=? AND user_id=?",
+                         (cv_id, order, pair_id, user_id))
     return get_cv(cv_id, user_id)
 
 
@@ -1287,18 +1287,27 @@ def save_cv(user_id, title, language, content, cv_id=None):
                    VALUES (?,?,?,?,?,?)""",
                 (user_id, title, language, json.dumps(content, ensure_ascii=False), timestamp, timestamp),
             ).lastrowid
-        result = conn.execute(
+        existing = conn.execute("SELECT language, pair_id FROM cvs WHERE id=? AND user_id=?",
+                                (cv_id, user_id)).fetchone()
+        if not existing:
+            raise KeyError(cv_id)
+        if existing["pair_id"] and existing["language"] != language:
+            conn.execute("UPDATE cvs SET pair_id=NULL, language_order='single' WHERE id=? AND user_id=?",
+                         (existing["pair_id"], user_id))
+            conn.execute("UPDATE cvs SET pair_id=NULL, language_order='single' WHERE id=? AND user_id=?",
+                         (cv_id, user_id))
+        conn.execute(
             """UPDATE cvs SET title=?, language=?, content_json=?, updated_at=?
                WHERE id=? AND user_id=?""",
             (title, language, json.dumps(content, ensure_ascii=False), timestamp, cv_id, user_id),
         )
-        if not result.rowcount:
-            raise KeyError(cv_id)
         return cv_id
 
 
 def delete_cv(cv_id, user_id):
     with connect() as conn:
+        conn.execute("UPDATE cvs SET pair_id=NULL, language_order='single' WHERE user_id=? AND pair_id=?",
+                     (user_id, cv_id))
         result = conn.execute("DELETE FROM cvs WHERE id=? AND user_id=?", (cv_id, user_id))
         if not result.rowcount:
             raise KeyError(cv_id)

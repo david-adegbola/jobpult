@@ -1962,7 +1962,7 @@ def api_admin_sync_cv_repo(h, m):
         return h.error(400, "Connect a GitHub CV repository first.")
     token, _ = _effective_github_token(h.user["id"])
     try:
-        summary = cv_repo.sync_repository(h.user["id"], repo["repo"], repo["branch"], token=token)
+        summary = cv_repo.sync_repository(h.user["id"], repo["repo"], repo["branch"], token=token, store=db)
     except cv_repo.RepoSyncError as err:
         return h.error(502, str(err))
     return {"ok": True, **summary}
@@ -2007,7 +2007,9 @@ def api_admin_approve_cv_recommendation(h, m):
     body = h.json()
     body = body if isinstance(body, dict) else {}
     target_cv_id = body.get("cv_id") or rec.get("draft_cv_id") or rec.get("recommended_cv_id")
-    cv = db.get_cv(int(target_cv_id), uid) if target_cv_id else None
+    if target_cv_id is not None and (isinstance(target_cv_id, bool) or not isinstance(target_cv_id, int)):
+        return h.error(400, "CV not found.")
+    cv = db.get_cv(target_cv_id, uid) if target_cv_id else None
     if not cv:
         return h.error(404, "CV not found.")
     # Apply optional inline edits onto a separate copy if the target is a synced source CV
@@ -2378,11 +2380,11 @@ def _clean_company_payload(body, *, partial=False):
 
 def _enrich_companies(user, companies):
     today_iso = date.today().isoformat()
-    # Count open vacancies in Jobpult matching each bookmarked company (case-insensitive)
+    # Count shared open vacancies in Jobpult matching each bookmarked company (case-insensitive)
     open_counts = {}
     for j in db.list_jobs(user["id"]):
         comp = (j.get("company") or "").strip().casefold()
-        if comp and j.get("listing_status", "active") == "active":
+        if comp and not j.get("private") and j.get("listing_status", "active") == "active":
             open_counts[comp] = open_counts.get(comp, 0) + 1
     out = []
     for c in companies:
@@ -2730,11 +2732,19 @@ def validate_submission(body, today=None):
     if ad["deadline"]:
         if not DATE_RE.fullmatch(ad["deadline"]):
             raise ValueError("Give the deadline as a date.")
-        deadline = date.fromisoformat(ad["deadline"])
+        try:
+            deadline = date.fromisoformat(ad["deadline"])
+        except ValueError:
+            raise ValueError("Give the deadline as a date.") from None
         if not today <= deadline <= today + timedelta(days=365):
             raise ValueError("The deadline must be within the next 12 months.")
-    if ad["start_date"] and ad["start_date"] != "asap" and not DATE_RE.fullmatch(ad["start_date"]):
-        raise ValueError("Give the start date as a date, or choose 'as soon as possible'.")
+    if ad["start_date"] and ad["start_date"] != "asap":
+        if not DATE_RE.fullmatch(ad["start_date"]):
+            raise ValueError("Give the start date as a date, or choose 'as soon as possible'.")
+        try:
+            date.fromisoformat(ad["start_date"])
+        except ValueError:
+            raise ValueError("Give the start date as a date, or choose 'as soon as possible'.") from None
     if (ad["salary_min"] or ad["salary_max"]) and not ad["salary_period"]:
         raise ValueError("Say whether the pay is per hour, month or year.")
     if ad["salary_min"] and ad["salary_max"] and ad["salary_max"] < ad["salary_min"]:
@@ -2956,7 +2966,11 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and origin and urlparse(origin).netloc != self.headers.get("Host"):
             return self.send(403, {"error": "Cross-site request refused."})
         max_body = 8_000_000 if path == "/api/cvs/parse" else (4_000_000 if path == "/api/account/photo" else 1_000_000)
-        if method == "POST" and int(self.headers.get("Content-Length") or 0) > max_body:
+        try:
+            content_length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self.send(400, {"error": "Invalid Content-Length."})
+        if method == "POST" and content_length > max_body:
             return self.send(413, {"error": "Request body is too large."})
         self.user = None
         self.session_token = ""
@@ -2969,7 +2983,8 @@ class Handler(BaseHTTPRequestHandler):
             morsel = cookie.get("jobdesk_session")
             self.session_token = morsel.value if morsel else ""
             self.user = auth.session_user(self.session_token)
-            public_auth = {"/api/auth/me", "/api/auth/config", "/api/auth/link", "/api/auth/invite", "/api/auth/verify", "/api/auth/code"}
+            public_auth = {"/api/auth/me", "/api/auth/config", "/api/auth/link", "/api/auth/invite",
+                           "/api/auth/verify", "/api/auth/code", "/api/auth/logout"}
             if path not in public_auth and not path.startswith("/api/employers/") and not self.user:
                 return self.send(401, {"error": "Sign in to continue."})
         for meth, pattern, fn in ROUTES:

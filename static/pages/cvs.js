@@ -178,14 +178,14 @@ register({
                 h("button", {
                   type: "button",
                   class: "secondary small",
-                  onclick: async () => {
+                  onclick: () => leave(async () => {
                     try {
                       const res = await api("/api/cvs/sync-facts", { method: "POST", body: collectFacts() });
                       masterFacts = res.master_facts;
                       masterStatus.replaceChildren(message(res.updated ? t("cv.master.synced", { count: res.updated }) : t("cv.master.syncedNone")));
                       await refresh(editor?.id);
                     } catch (err) { masterStatus.replaceChildren(message(err.message, true)); }
-                  },
+                  }),
                 }, t("cv.master.sync")))),
             h("section", { class: "cv-master-photo" },
               h("h3", null, t("cv.photo.title")),
@@ -371,7 +371,7 @@ register({
           ? grow(h("textarea", { name: key, rows: key === "summary" ? 3 : 4, maxlength: 12000, value: values[key] || "" }))
           : h("input", { name: key, type, maxlength: 500, value: values[key] || "" });
       }
-      controls.title = h("input", { value: current.title || "", required: true, maxlength: 120 });
+      controls.title = h("input", { value: current.title || "", required: true, maxlength: 100 });
       // The CV's own language: each option named in its own language
       controls.language = h("select", { onchange: () => switchLanguage(controls.language.value) },
         h("option", { value: "en", lang: "en", selected: current.language === "en" }, "English"),
@@ -579,6 +579,8 @@ register({
               try {
                 await api(`/api/cvs/${current.id}/photo`, { method: "POST", body: { show_photo: photoCheck.checked } });
                 current.show_photo = photoCheck.checked;
+                const savedItem = cvs.find(c => c.id === current.id);
+                if (savedItem) savedItem.show_photo = photoCheck.checked;
                 status.replaceChildren(message(t("cv.photo.toggleSaved")));
               } catch (err) {
                 photoCheck.checked = !photoCheck.checked;

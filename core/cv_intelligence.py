@@ -13,7 +13,31 @@ import re
 from core import blockers as core_blockers
 from core import language as core_language
 from core import text as core_text
-from cv_latex import _experience_blocks, _rows
+
+
+def _rows(value):
+    return [line.strip() for line in (value or "").splitlines() if line.strip()]
+
+
+def _experience_blocks(value):
+    blocks, current, blank_line = [], [], False
+    for raw_line in (value or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            blank_line = True
+            continue
+        is_dated_heading = any(
+            sep in line and bool(re.search(r"\d", line.partition(sep)[0]))
+            for sep in (": ", " — ", " – ")
+        )
+        if current and (blank_line or is_dated_heading):
+            blocks.append(current.copy())
+            current.clear()
+        current.append(line)
+        blank_line = False
+    if current:
+        blocks.append(current.copy())
+    return blocks
 
 STOP_WORDS = {
     "about", "after", "again", "against", "also", "always", "among", "another", "apply", "application",
